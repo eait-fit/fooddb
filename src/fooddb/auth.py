@@ -70,18 +70,23 @@ def _caller(row) -> Caller:
 
 
 def create(name: str, scopes: list[str], rate_limit: int | None = None, account_id: int | None = None,
-           day_limit: int | None = None) -> str:
+           day_limit: int | None = None, conn=None) -> str:
+    """Mint a key and return its token once. `conn` shares a caller's transaction and connection."""
     if not scopes or not set(scopes) <= IMPLIES.keys():
         raise ValueError(f"scopes must be some of {', '.join(IMPLIES)}")
     secret = _secret()
     if secret is None:
         raise RuntimeError("set FOODDB__BACKEND__SECRET_KEY before creating API keys")
     token = "fdb_" + secrets.token_urlsafe(32)
-    with engine().begin() as conn:
-        conn.execute(text("insert into api_key (name, token_hash, scopes, rate_limit, account_id, day_limit) "
-                          "values (:n, :h, :s, :r, :a, :d)"),
-                     {"n": name, "h": _hash(token, secret), "s": sorted(set(scopes)), "r": rate_limit,
-                      "a": account_id, "d": day_limit})
+    insert = text("insert into api_key (name, token_hash, scopes, rate_limit, account_id, day_limit) "
+                  "values (:n, :h, :s, :r, :a, :d)")
+    params = {"n": name, "h": _hash(token, secret), "s": sorted(set(scopes)), "r": rate_limit,
+              "a": account_id, "d": day_limit}
+    if conn is not None:
+        conn.execute(insert, params)
+    else:
+        with engine().begin() as own:
+            own.execute(insert, params)
     return token
 
 
@@ -162,10 +167,10 @@ def hit(bucket: str, unit: str = "minute") -> tuple[int, int]:
 def _hit(conn, bucket: str, unit: str = "minute") -> tuple[int, int]:
     assert unit in ("minute", "hour", "day")
     return conn.execute(text(f"""
-        insert into rate_limit (bucket, window_start, hits) values (:b, date_trunc('{unit}', now()), 1)
+        insert into rate_limit (bucket, window_start, hits) values (:b, date_trunc('{unit}', now(), 'UTC'), 1)
         on conflict (bucket) do update set
-            hits = case when rate_limit.window_start = excluded.window_start then rate_limit.hits + 1 else 1 end,
-            window_start = excluded.window_start
+            hits = case when excluded.window_start <= rate_limit.window_start then rate_limit.hits + 1 else 1 end,
+            window_start = greatest(rate_limit.window_start, excluded.window_start)
         returning hits, ceil(extract(epoch from window_start + interval '1 {unit}' - now()))::int
     """), {"b": bucket}).one()
 
@@ -193,8 +198,10 @@ def _count(caller: Caller, charge: bool = False) -> None:
     paid, day_hits, day_retry = True, 0, 0
     with engine().begin() as conn:
         hits, retry_after = _hit(conn, caller.bucket)
-        if caller.day_limit is not None:
-            day_hits, day_retry = _hit(conn, f"day:{caller.bucket}", "day")
+        if caller.day_limit is not None and hits <= caller.limit:
+            # Account-scoped: a revoked day-limited key keeps its share of the account's day.
+            bucket = f"day:account:{caller.account_id}" if caller.account_id is not None else f"day:{caller.bucket}"
+            day_hits, day_retry = _hit(conn, bucket, "day")
         within = hits <= caller.limit and (caller.day_limit is None or day_hits <= caller.day_limit)
         if charge and caller.account_id is not None and within:
             paid = conn.execute(_USED if caller.unlimited or caller.day_limit is not None else _CHARGE,

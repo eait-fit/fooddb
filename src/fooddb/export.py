@@ -91,7 +91,9 @@ def export(request: Request, day: date, include: str | None = None, accept_encod
         return Response(status_code=304, headers=headers)
     caller = getattr(request.state, "caller", None)
     if caller is not None and caller.day_limit is not None:
-        hits, retry_after = auth.hit(f"export:{caller.key_id}", "day")
+        # Account-scoped, like the request counter: a revoked key keeps its share of the day.
+        bucket = f"export:account:{caller.account_id}" if caller.account_id is not None else f"export:{caller.key_id}"
+        hits, retry_after = auth.hit(bucket, "day")
         if hits > accounts.SELFHOST_EXPORTS_PER_DAY:
             raise HTTPException(429, f"rate limit: {accounts.SELFHOST_EXPORTS_PER_DAY} snapshot exports per day",
                                 {"Retry-After": str(max(retry_after, 1))})

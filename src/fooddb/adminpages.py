@@ -125,6 +125,17 @@ class UsersView(BaseView):
             return _back(request, "users", str(e), ok=False)
         return _back(request, "users", "unlimited " + ("on" if form.get("on") == "1" else "off"))
 
+    @expose("/users/{account_id:int}/selfhost", methods=["POST"], identity="users-selfhost")
+    async def selfhost(self, request: Request):
+        if (form := await _form(request)) is None:
+            return EXPIRED
+        try:
+            await run_in_threadpool(ops.set_selfhost, request.path_params["account_id"], form.get("on") == "1",
+                                    request.session["key_name"])
+        except LookupError as e:
+            return _back(request, "users", str(e), ok=False)
+        return _back(request, "users", "self-host " + ("on" if form.get("on") == "1" else "off"))
+
     @expose("/keys/{key_id:int}/revoke", methods=["POST"], identity="users-revoke")
     async def revoke(self, request: Request):
         if (form := await _form(request)) is None:
@@ -160,11 +171,11 @@ class KeyRequestsView(BaseView):
         if approve:
             base = os.environ.get("FOODDB__BACKEND__PUBLIC_URL", "").rstrip("/")
             try:
-                mail.send(row["email"], "fooddb: your key request was approved",
-                          "Your request for a free fooddb key for a self-hosted Calodex was approved. "
-                          f"Sign in to the portal to claim it{': ' + base + '/portal' if base else ''}.\n")
+                await run_in_threadpool(mail.send, row["email"], "fooddb: your key request was approved",
+                                        "Your request for a free fooddb key for a self-hosted Calodex was approved. "
+                                        f"Sign in to the portal to claim it{': ' + base + '/portal' if base else ''}.\n")
             except (httpx.HTTPError, RuntimeError) as e:
-                log.warning("approval mail to %s failed: %s", row["email"], type(e).__name__)
+                log.warning("approval mail for request %s failed: %s", row["request"], type(e).__name__)
         return _back(request, "key-requests", f"{row['email']}: {row['request']} " + ("approved" if approve else "rejected"))
 
     @expose("/key-requests/{request_id:int}/approve", methods=["POST"], identity="key-requests-approve")

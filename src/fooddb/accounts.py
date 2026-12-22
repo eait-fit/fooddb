@@ -13,6 +13,7 @@ MAX_ACTIVE_KEYS = 10
 SELFHOST_REQUESTS_PER_DAY = 1000
 SELFHOST_EXPORTS_PER_DAY = 5
 SELFHOST_MAX_KEYS = 2
+SELFHOST_MAILS_PER_DAY = 5  # requests from any accounts mail the admin address at most this often
 
 
 def normalize(email: str) -> str | None:
@@ -54,17 +55,16 @@ def redeem_login(token: str) -> int | None:
 
 
 def create_key(account_id: int) -> str | None:
-    """A read key for the account, named at random: key names are unique among active keys. A self-host
-    account gets a day-limited key and a lower cap — the free key for one self-hosted Calodex.
-    None at the key limit."""
-    with engine().connect() as conn:
-        row = conn.execute(text("select a.selfhost, (select count(*) from api_key k where k.account_id = a.id "
-                                "and k.revoked_at is null) active from account a where a.id = :a"),
+    """A read key for the account, named at random: key names are unique among active keys. The account
+    row lock makes the cap hold under parallel clicks; None at the limit. Self-host approval changes
+    nothing here — the free key comes from claim_key alone."""
+    with engine().begin() as conn:
+        row = conn.execute(text("select a.id, (select count(*) from api_key k where k.account_id = a.id "
+                                "and k.revoked_at is null) active from account a where a.id = :a for update"),
                            {"a": account_id}).mappings().first()
-    if row is None or row["active"] >= (SELFHOST_MAX_KEYS if row["selfhost"] else MAX_ACTIVE_KEYS):
-        return None
-    return auth.create(f"account-{account_id}-{secrets.token_hex(3)}", ["read"], account_id=account_id,
-                       day_limit=SELFHOST_REQUESTS_PER_DAY if row["selfhost"] else None)
+        if row is None or row["active"] >= MAX_ACTIVE_KEYS:
+            return None
+        return auth.create(f"account-{account_id}-{secrets.token_hex(3)}", ["read"], account_id=account_id, conn=conn)
 
 
 def revoke_key(account_id: int, key_id: int) -> bool:
@@ -82,8 +82,13 @@ def keys(account_id: int) -> list[dict]:
 
 def request_key(account_id: int) -> bool:
     """Queue this account for a free self-host key. True when a new pending request landed; False when
-    one already waits — a second click is not a second request (and must not mail again)."""
+    one already waits (a second click is not a second request, and must not mail again) or when the
+    account is already self-host — an approved account has its free keys and asks nothing more."""
     with engine().begin() as conn:
+        selfhost = conn.execute(text("select selfhost from account where id = :a for update"),
+                                {"a": account_id}).scalar()
+        if selfhost is None or selfhost:
+            return False
         return conn.execute(text("insert into key_request (account_id) values (:a) "
                                  "on conflict (account_id) where status = 'pending' do nothing returning id"),
                             {"a": account_id}).scalar() is not None
@@ -98,16 +103,24 @@ def request_state(account_id: int) -> dict | None:
 
 
 def claim_key(account_id: int) -> str | None:
-    """Mint the free key an approved request waits for, once: its token. None without one waiting.
-    The row lock makes a double click mint one key, not two."""
+    """Mint the free key an approved request waits for, once: its token, on one connection. None when
+    nothing waits, the account lost its self-host flag, or it already holds the free-key limit.
+    The row locks make parallel clicks mint one key, not two."""
     with engine().begin() as conn:
         row = conn.execute(text("select id from key_request where account_id = :a and status = 'approved' "
                                 "and delivered_key_id is null limit 1 for update"),
                            {"a": account_id}).mappings().first()
         if row is None:
             return None
+        # Locks request row then account row, the same order decide_key_request writes them.
+        selfhost = conn.execute(text("select selfhost from account where id = :a for update"),
+                                {"a": account_id}).scalar()
+        if not selfhost or conn.execute(text("select count(*) from api_key where account_id = :a "
+                                             "and day_limit is not null and revoked_at is null"),
+                                        {"a": account_id}).scalar_one() >= SELFHOST_MAX_KEYS:
+            return None
         token = auth.create(f"selfhost-{account_id}-{secrets.token_hex(3)}", ["read"], account_id=account_id,
-                            day_limit=SELFHOST_REQUESTS_PER_DAY)
+                            day_limit=SELFHOST_REQUESTS_PER_DAY, conn=conn)
         conn.execute(text("update key_request set delivered_key_id = "
                           "(select id from api_key where token_hash = :h) where id = :r"),
                      {"h": auth.token_hash(token), "r": row["id"]})

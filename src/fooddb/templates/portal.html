@@ -93,7 +93,7 @@
 </div>
 <div class="card-body">
 {% if keyreq and keyreq.status == "pending" %}
-<p class="note">Requested {{ keyreq.created_at.strftime('%Y-%m-%d') }}. We look at every request by hand and mail you when it is decided.</p>
+<p class="note">Requested {{ keyreq.created_at.strftime('%Y-%m-%d') }}. We look at every request by hand and mail you if it is approved.</p>
 {% elif keyreq and keyreq.status == "approved" and keyreq.delivered_key_id %}
 <p class="note">Your free key is in the list above. Reads with it are free up to the daily limit.</p>
 {% elif keyreq and keyreq.status == "approved" %}

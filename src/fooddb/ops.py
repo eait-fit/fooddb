@@ -110,7 +110,7 @@ def requests_report(hours: int) -> dict:
 def users_report(q: str = "") -> dict:
     q = q.strip().lower()[:100]
     accounts = _rows("""
-        select a.id, a.email, a.credits, a.unlimited, a.created_at,
+        select a.id, a.email, a.credits, a.unlimited, a.selfhost, a.created_at,
                coalesce((select requests from usage_month u where u.account_id = a.id
                          and u.month = date_trunc('month', now() at time zone 'utc')::date), 0) used,
                (select count(*) from purchase p where p.account_id = a.id) purchases,
@@ -147,6 +147,16 @@ def set_unlimited(account_id: int, on: bool, by: str) -> None:
         if conn.execute(text("update account set unlimited = :u where id = :a returning id"), {"u": on, "a": account_id}).scalar() is None:
             raise LookupError(f"account {account_id} not found")
         audit(conn, by, "set-unlimited", {"account": account_id, "unlimited": on})
+
+
+def set_selfhost(account_id: int, on: bool, by: str) -> None:
+    """Switch an account's self-host approval off (or back on): its free keys keep working, but it can
+    claim or request no more while off — that is how a misusing free account gets paused."""
+    with engine().begin() as conn:
+        if conn.execute(text("update account set selfhost = :u where id = :a returning id"),
+                        {"u": on, "a": account_id}).scalar() is None:
+            raise LookupError(f"account {account_id} not found")
+        audit(conn, by, "set-selfhost", {"account": account_id, "selfhost": on})
 
 
 def revoke_key(key_id: int, by: str) -> str | None:

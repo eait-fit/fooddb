@@ -192,14 +192,16 @@ def revoke_key(key_id: int, account: dict = ACCOUNT):
 @router.post("/portal/request-key", dependencies=[CSRF_OK])
 def request_key(request: Request, account: dict = ACCOUNT):
     """Queue this account for a free self-host key and tell us about a new request. The row is what the
-    admin page decides from: it lands before the mail, so a mail failure never hides a request."""
+    admin page decides from: it lands before the mail, so a mail failure never hides a request. A day
+    cap on the mails keeps a flood of new accounts from flooding the admin address."""
     if accounts.request_key(account["id"]):
-        if to := os.environ.get("FOODDB__BACKEND__ADMIN_EMAIL"):
+        if (to := os.environ.get("FOODDB__BACKEND__ADMIN_EMAIL")) and \
+                auth.hit("selfhost-request-mail", "day")[0] <= accounts.SELFHOST_MAILS_PER_DAY:
             try:
                 mail.send(to, "fooddb: self-host key request",
                           f"{account['email']} asks for a free self-host key. Decide at /admin/key-requests.\n")
             except (httpx.HTTPError, RuntimeError):
-                log.exception("key-request mail for %s failed", account["email"])
+                log.exception("key-request mail failed for account %s", account["id"])
     return RedirectResponse("/portal", 303, headers=HEADERS)
 
 
@@ -208,7 +210,8 @@ def claim_key(request: Request, account: dict = ACCOUNT):
     """Mint the approved free key and show it once, like a created key. Claiming twice mints nothing."""
     token = accounts.claim_key(account["id"])
     if token is None:
-        return _dashboard(request, account, 409, error="No approved key request waits for a key.")
+        return _dashboard(request, account, 409,
+                          error="Nothing to claim: no approved request waits, or the free-key limit is reached.")
     response = RedirectResponse("/portal", 303, headers=HEADERS)
     _cookie(response, request, FLASH, _flash().dumps(token), max_age=60)
     return response
