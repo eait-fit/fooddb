@@ -135,14 +135,15 @@ Someone who runs their own Calodex asks for a free read key in the portal: the "
 self-hosted Calodex" card shows the terms, and the request reaches `/admin/key-requests` (and
 `FOODDB__BACKEND__ADMIN_EMAIL`) where an admin approves or rejects it — there is no automatic issue.
 An approved account claims the key from the same card, sees it once, and manages it like any key
-(list, revoke, rotate). Free keys come only from that claim — the "Create a key" button keeps making
-the usual paid keys, approved or not. A free key is read-only, capped at 1,000 requests and 5
-snapshot exports a day (over it: 429 with `Retry-After`), up to two active free keys, and its reads
-never draw a credit — they still count in "Requests this month". The day counters belong to the
-account, so revoking a key and claiming or making another does not reset them. A day-limited key
-shows its cap in `api_key.day_limit`; the day window resets at UTC midnight. An admin can pause a
-self-host account on `/admin` (Self-host off): its keys keep working, but it claims and requests
-nothing while off.
+(list, revoke, rotate); while the account holds fewer than two active free keys the card can mint
+another, so a revoked or lost key gets replaced without asking again. Free keys come only from that
+claim — the "Create a key" button keeps making the usual paid keys, approved or not. A free key is
+read-only, capped at 1,000 requests and 5 snapshot exports a day (over it: 429 with `Retry-After`),
+up to two active free keys, and its reads never draw a credit — they still count in "Requests this
+month". The day counters belong to the account, so revoking a key and claiming or making another
+does not reset them. A day-limited key shows its cap in `api_key.day_limit`; the day window resets
+at UTC midnight. An admin can pause a self-host account on `/admin` (Self-host off): its keys keep
+working, but it claims and requests nothing while off.
 
 ## MCP
 

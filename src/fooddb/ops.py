@@ -178,20 +178,26 @@ def key_requests_report() -> list[dict]:
 
 
 def decide_key_request(request_id: int, approve: bool, by: str) -> dict:
-    """Approve or reject a pending request. Approving marks the account self-host, so the portal mints
-    day-limited keys for it. Returns the decided row. LookupError: the request is decided already."""
+    """Approve or reject a pending request. Approving marks the account self-host, so the portal can
+    mint it a free key. Returns the decided row. LookupError: the request is decided already.
+    The account row is written before the request row — the lock order request_key and claim_key
+    hold — so a concurrent request or claim cannot deadlock the decision."""
     status = "approved" if approve else "rejected"
     with engine().begin() as conn:
+        account_id = conn.execute(text("select account_id from key_request where id = :r"),
+                                  {"r": request_id}).scalar()
+        if account_id is None:
+            raise LookupError(f"key request {request_id} is not pending")
+        if approve:
+            conn.execute(text("update account set selfhost = true where id = :a"), {"a": account_id})
         row = conn.execute(text("update key_request set status = :s, decided_at = now(), decided_by = :by "
-                                "where id = :r and status = 'pending' returning account_id"),
+                                "where id = :r and status = 'pending' returning id"),
                            {"s": status, "by": by, "r": request_id}).mappings().first()
         if row is None:
             raise LookupError(f"key request {request_id} is not pending")
-        if approve:
-            conn.execute(text("update account set selfhost = true where id = :a"), {"a": row["account_id"]})
-        audit(conn, by, f"key-request-{'approve' if approve else 'reject'}", {"request": request_id, "account": row["account_id"]})
-        email = conn.execute(text("select email from account where id = :a"), {"a": row["account_id"]}).scalar_one()
-    return {"request": request_id, "account_id": row["account_id"], "email": email}
+        audit(conn, by, f"key-request-{'approve' if approve else 'reject'}", {"request": request_id, "account": account_id})
+        email = conn.execute(text("select email from account where id = :a"), {"a": account_id}).scalar_one()
+    return {"request": request_id, "account_id": account_id, "email": email}
 
 
 def _target(fetcher: str):

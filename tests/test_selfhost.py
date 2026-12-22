@@ -77,7 +77,10 @@ def test_request_approve_claim_mints_a_day_limited_read_key(outbox):
     assert caller.scopes == frozenset({"read"})
     assert caller.day_limit == accounts.SELFHOST_REQUESTS_PER_DAY
     assert requests()[0]["delivered_key_id"] == caller.key_id
-    assert post(c, "/portal/keys/claim").status_code == 409  # claimed already
+    # one spare free key is still under the limit; the next claim hits it
+    assert post(c, "/portal/keys/claim").status_code == 303
+    assert auth.lookup(new_key(c)).day_limit == accounts.SELFHOST_REQUESTS_PER_DAY
+    assert post(c, "/portal/keys/claim").status_code == 409
     # an approved account cannot ask again
     assert post(c, "/portal/request-key").status_code == 303
     assert len(requests()) == 1 and len(outbox) == 2
@@ -176,22 +179,48 @@ def test_free_keys_stop_at_two_and_share_the_accounts_day():
     first = accounts.claim_key(aid)
     approve_pending(aid)
     second = accounts.claim_key(aid)
-    approve_pending(aid)
     assert accounts.claim_key(aid) is None  # the account holds two free keys already
     assert auth.lookup(first).day_limit == accounts.SELFHOST_REQUESTS_PER_DAY
     assert auth.lookup(second).day_limit == accounts.SELFHOST_REQUESTS_PER_DAY
 
-    # revoking does not buy the day back: the counters belong to the account, so a freshly claimed
-    # key starts where the revoked one left off
+    # revoking frees a slot: the card can mint a replacement with no new request. But the day
+    # counter belongs to the account, so the replacement starts where the revoked one left off.
+    accounts.revoke_key(aid, auth.lookup(first).key_id)
+    fresh = accounts.claim_key(aid)
+    assert fresh is not None and auth.lookup(fresh).day_limit == accounts.SELFHOST_REQUESTS_PER_DAY
+    assert accounts.claim_key(aid) is None  # back at two
     db("insert into rate_limit (bucket, window_start, hits) values (:b, date_trunc('day', now(), 'UTC'), :h)",
        b=f"day:account:{aid}", h=accounts.SELFHOST_REQUESTS_PER_DAY)
-    accounts.revoke_key(aid, auth.lookup(first).key_id)
-    approve_pending(aid)
-    fresh = accounts.claim_key(aid)
-    assert fresh is not None
     ingest_typo()
     r = client(fresh).get("/v1/foods", params={"q": "hummus"})
     assert r.status_code == 429 and "per day" in r.json()["detail"]
+
+
+def test_a_revoked_free_key_can_be_replaced_from_the_card(outbox):
+    from fooddb import accounts, auth, ops
+
+    c = web()
+    request_key(c, "lost@example.com", outbox)
+    ops.decide_key_request(requests()[0]["id"], True, "ops")
+    post(c, "/portal/keys/claim")
+    kid = auth.lookup(new_key(c)).key_id
+    post(c, f"/portal/keys/{kid}/revoke")
+    assert "Get a free key" in dash(c)
+    assert post(c, "/portal/keys/claim").status_code == 303
+    assert auth.lookup(new_key(c)).day_limit == accounts.SELFHOST_REQUESTS_PER_DAY
+    assert accounts.free_key_count(account("lost@example.com")["id"]) == 1
+
+
+def test_parallel_key_creation_stops_at_the_cap():
+    from concurrent.futures import ThreadPoolExecutor
+
+    from fooddb import accounts
+
+    aid = accounts.ensure("many@example.com")
+    with ThreadPoolExecutor(12) as pool:
+        tokens = [t for t in pool.map(lambda _: accounts.create_key(aid), range(15)) if t]
+    assert len(tokens) == accounts.MAX_ACTIVE_KEYS
+    assert accounts.create_key(aid) is None
 
 
 def test_a_paying_accounts_keys_stay_paid_after_approval():

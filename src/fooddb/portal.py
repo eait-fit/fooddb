@@ -106,9 +106,11 @@ def _flashed(request: Request) -> str | None:
 
 
 def _dashboard(request: Request, account: dict, status: int = 200, **context):
+    freekeys = accounts.free_key_count(account["id"])
     return page(request, "portal.html", status, **{
         "account": account, "keys": accounts.keys(account["id"]), "used": accounts.requests_this_month(account["id"]),
         "purchases": accounts.purchases(account["id"]), "keyreq": accounts.request_state(account["id"]),
+        "freekeys": freekeys, "freeslots": accounts.SELFHOST_MAX_KEYS - freekeys,
         "new_key": None, "base": _base(request),
         "pack": {"price": billing.PACK_CENTS / 100, "credits": billing.credits_per_pack()}} | context)
 
@@ -207,11 +209,12 @@ def request_key(request: Request, account: dict = ACCOUNT):
 
 @router.post("/portal/keys/claim", dependencies=[CSRF_OK])
 def claim_key(request: Request, account: dict = ACCOUNT):
-    """Mint the approved free key and show it once, like a created key. Claiming twice mints nothing."""
+    """Mint the approved free key — or a fresh one while the account holds fewer than the limit —
+    and show it once, like a created key. Claiming at the limit mints nothing."""
     token = accounts.claim_key(account["id"])
     if token is None:
         return _dashboard(request, account, 409,
-                          error="Nothing to claim: no approved request waits, or the free-key limit is reached.")
+                          error="No free key to claim: the free-key limit is reached.")
     response = RedirectResponse("/portal", 303, headers=HEADERS)
     _cookie(response, request, FLASH, _flash().dumps(token), max_age=60)
     return response
