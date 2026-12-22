@@ -1,6 +1,7 @@
 """Free keys for self-hosted Calodex: a request in the portal, a decision in /admin, a key that is
 day-limited and never charges, and a cap on snapshot exports. Database suite."""
 
+import logging
 import re
 
 import pytest
@@ -42,6 +43,18 @@ def new_key(c) -> str:
     return re.search(r"fdb_[\w-]+", dash(c).replace("&#45;", "-")).group()
 
 
+def approve_pending(account_id: int) -> None:
+    db("insert into key_request (account_id, status) values (:a, 'approved')", a=account_id)
+
+
+def selfhost(email: str) -> int:
+    from fooddb import accounts
+
+    aid = accounts.ensure(email)
+    db("update account set selfhost = true where id = :a", a=aid)
+    return aid
+
+
 def test_request_approve_claim_mints_a_day_limited_read_key(outbox):
     from fooddb import accounts, auth, ops
 
@@ -65,9 +78,12 @@ def test_request_approve_claim_mints_a_day_limited_read_key(outbox):
     assert caller.day_limit == accounts.SELFHOST_REQUESTS_PER_DAY
     assert requests()[0]["delivered_key_id"] == caller.key_id
     assert post(c, "/portal/keys/claim").status_code == 409  # claimed already
+    # an approved account cannot ask again
+    assert post(c, "/portal/request-key").status_code == 303
+    assert len(requests()) == 1 and len(outbox) == 2
 
 
-def test_a_request_with_failed_admin_mail_still_reaches_the_admin_page(monkeypatch):
+def test_a_request_with_failed_admin_mail_still_reaches_the_admin_page(monkeypatch, caplog):
     from fooddb import mail
 
     sent: list[tuple[str, str]] = []
@@ -81,9 +97,11 @@ def test_a_request_with_failed_admin_mail_still_reaches_the_admin_page(monkeypat
     monkeypatch.setattr(mail, "send", fail_admin)
     c = web()
     sign_in(c, "nomail@example.com", sent)
-    assert post(c, "/portal/request-key").status_code == 303
+    with caplog.at_level(logging.ERROR):
+        assert post(c, "/portal/request-key").status_code == 303
     assert len(requests()) == 1
     assert "nomail@example.com" in admin().get("/admin/key-requests").text
+    assert "nomail@example.com" not in caplog.text  # ids in the log, not mail addresses
 
 
 def test_admin_approves_and_rejects_from_the_key_requests_page(outbox):
@@ -139,15 +157,76 @@ def test_a_day_limited_key_gets_a_daily_429_and_never_pays():
     assert accounts.requests_this_month(aid) == 2  # counted, and never charged: 0 credits, no 402
 
 
-def test_selfhost_accounts_mint_day_limited_keys_and_stop_at_two():
+def test_minute_refusals_do_not_spend_the_day():
+    from fooddb import accounts
+
+    aid = accounts.ensure("burst@example.com")
+    k = key("read", name="burst", rate_limit=1, day_limit=5, account_id=aid)
+    ingest_typo()
+    [client(k).get("/v1/foods", params={"q": "hummus"}) for _ in range(5)]
+    [row] = db("select hits from rate_limit where bucket = :b", b=f"day:account:{aid}")
+    assert row["hits"] == 1  # only the request the minute limit let through counted
+
+
+def test_free_keys_stop_at_two_and_share_the_accounts_day():
     from fooddb import accounts, auth
 
-    aid = accounts.ensure("sh@example.com")
-    db("update account set selfhost = true where id = :a", a=aid)
-    first, second = accounts.create_key(aid), accounts.create_key(aid)
+    aid = selfhost("two@example.com")
+    approve_pending(aid)
+    first = accounts.claim_key(aid)
+    approve_pending(aid)
+    second = accounts.claim_key(aid)
+    approve_pending(aid)
+    assert accounts.claim_key(aid) is None  # the account holds two free keys already
     assert auth.lookup(first).day_limit == accounts.SELFHOST_REQUESTS_PER_DAY
     assert auth.lookup(second).day_limit == accounts.SELFHOST_REQUESTS_PER_DAY
-    assert accounts.create_key(aid) is None
+
+    # revoking does not buy the day back: the counters belong to the account, so a freshly claimed
+    # key starts where the revoked one left off
+    db("insert into rate_limit (bucket, window_start, hits) values (:b, date_trunc('day', now(), 'UTC'), :h)",
+       b=f"day:account:{aid}", h=accounts.SELFHOST_REQUESTS_PER_DAY)
+    accounts.revoke_key(aid, auth.lookup(first).key_id)
+    approve_pending(aid)
+    fresh = accounts.claim_key(aid)
+    assert fresh is not None
+    ingest_typo()
+    r = client(fresh).get("/v1/foods", params={"q": "hummus"})
+    assert r.status_code == 429 and "per day" in r.json()["detail"]
+
+
+def test_a_paying_accounts_keys_stay_paid_after_approval():
+    from fooddb import accounts, auth
+
+    aid = selfhost("mixed@example.com")
+    token = accounts.create_key(aid)  # self-serve keys are untouched by the approval
+    assert auth.lookup(token).day_limit is None
+    ingest_typo()
+    assert client(token).get("/v1/foods", params={"q": "hummus"}).status_code == 402  # still a paid key
+
+
+def test_the_admin_can_switch_selfhost_off(outbox):
+    c = web()
+    request_key(c, "pause@example.com", outbox)
+    a = admin()
+    rid = requests()[0]["id"]
+    a.post(f"/admin/key-requests/{rid}/approve", data={"csrf": csrf(a)}, follow_redirects=False)
+    aid = account("pause@example.com")["id"]
+    r = a.post(f"/admin/users/{aid}/selfhost", data={"csrf": csrf(a), "on": "0"}, follow_redirects=False)
+    assert r.status_code == 303
+    assert account("pause@example.com")["selfhost"] is False
+    assert db("select action from admin_action where action = 'set-selfhost'")
+    # a paused account cannot claim the approved key, and it can ask anew
+    assert post(c, "/portal/keys/claim").status_code == 409
+    assert post(c, "/portal/request-key").status_code == 303
+    assert requests()[-1]["status"] == "pending"
+
+
+def test_new_requests_mail_the_admin_at_most_five_a_day(outbox):
+    c = web()
+    for i in range(6):
+        request_key(c, f"m{i}@example.com", outbox)
+    assert len(requests()) == 6
+    assert len([m for m in outbox if m[0] == "admin@example.com"]) == 5
 
 
 def test_existing_accounts_and_their_keys_change_in_nothing():
@@ -165,19 +244,23 @@ def test_existing_accounts_and_their_keys_change_in_nothing():
     assert account("pay@example.com")["selfhost"] is False
 
 
-def test_snapshot_export_is_capped_per_day_only_for_day_limited_keys(monkeypatch):
-    from fooddb import accounts, ingest
+def test_snapshot_export_is_capped_per_day_and_shared_across_an_accounts_keys(monkeypatch):
+    from fooddb import accounts, auth, ingest
 
+    aid = selfhost("exp@example.com")
     ingest.run("t", "r1", [rec()])
     build_on(monkeypatch, "2026-10-01")
-    free = key("read", name="free", day_limit=100)
+    free = key("read", name="free", day_limit=100, account_id=aid)
     paid = key("read", name="paid")
     assert [client(free).get("/v1/snapshots/2026-10-01/export").status_code
             for _ in range(accounts.SELFHOST_EXPORTS_PER_DAY + 1)] == [200] * 5 + [429]
+    # a replacement key spends the same account counter
+    accounts.revoke_key(aid, auth.lookup(free).key_id)
+    free2 = key("read", name="free2", day_limit=100, account_id=aid)
+    assert client(free2).get("/v1/snapshots/2026-10-01/export").status_code == 429
     # a 304 does not spend an export
     etag = client(paid).get("/v1/snapshots/2026-10-01/export").headers["etag"]
-    k304 = key("read", name="free304", day_limit=100)
-    r = client(k304).get("/v1/snapshots/2026-10-01/export", headers={"If-None-Match": etag})
+    r = client(free2).get("/v1/snapshots/2026-10-01/export", headers={"If-None-Match": etag})
     assert r.status_code == 304
     # a key without a day limit has no export cap
     assert all(client(paid).get("/v1/snapshots/2026-10-01/export").status_code == 200 for _ in range(6))

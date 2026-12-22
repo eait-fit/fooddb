@@ -277,6 +277,7 @@ All the settings are in `deploy/.env`:
 | `FOODDB__BACKEND__RESEND_API_KEY` | none | The Resend key that mails the sign-in links. Set it on the server yourself. |
 | `FOODDB__BACKEND__MAIL_FROM` | none | The sender of those mails, for a domain that Resend verifies. |
 | `FOODDB__BACKEND__MAIL` | `resend` with a key | `log`: write the mails, with their sign-in links, to the server log. For development only. |
+| `FOODDB__BACKEND__ADMIN_EMAIL` | none | Where a new self-host key request mails. Unset: the portal skips the mail; `/admin/key-requests` lists every request regardless. |
 | `FOODDB__BACKEND__STRIPE_SECRET_KEY` | none | A Stripe restricted key that creates Checkout Sessions. Set it on the server yourself. |
 | `FOODDB__BACKEND__STRIPE_WEBHOOK_SECRET` | none | The signing secret of the Stripe webhook endpoint. Without it, the webhook answers 503. |
 | `FOODDB__BACKEND__STRIPE_PRICE_ID` | none | A Stripe price for one pack. Without it, fooddb sends a price of EUR 29.99 inline. |
