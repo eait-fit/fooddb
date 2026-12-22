@@ -61,7 +61,7 @@
 <tbody>
 {% for k in keys %}
 <tr>
-<td class="name">{{ k.name }}</td>
+<td class="name">{{ k.name }}{% if k.day_limit %} <span class="dim">(free, {{ k.day_limit }}/day)</span>{% endif %}</td>
 <td data-label="Created">{{ k.created_at.strftime('%Y-%m-%d') }}</td>
 <td data-label="Last used">{% if k.last_used_at %}{{ k.last_used_at.strftime('%Y-%m-%d') }}{% else %}<span class="dim">Never</span>{% endif %}</td>
 <td class="end"><form method="post" action="/portal/keys/{{ k.id }}/revoke"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-danger btn-sm" type="submit" aria-label="Revoke key {{ k.name }}">Revoke</button></form></td>
@@ -76,6 +76,42 @@
 <p>Create a key to start sending requests.</p>
 </div>
 {% endif %}
+</section>
+
+<section class="card" aria-labelledby="h-selfhost">
+<div class="card-head">
+<div>
+<h2 id="h-selfhost">Free key for self-hosted Calodex</h2>
+<p class="sub">A read key with a daily limit, free for running your own Calodex.</p>
+</div>
+{% if account.selfhost and freeslots > 0 %}
+<form method="post" action="/portal/keys/claim">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<button class="btn btn-primary" type="submit">{{ "Claim your free key" if keyreq and keyreq.status == "approved" and not keyreq.delivered_key_id else "Get a free key" }}</button>
+</form>
+{% endif %}
+</div>
+<div class="card-body">
+{% if keyreq and keyreq.status == "pending" %}
+<p class="note">Requested {{ keyreq.created_at.strftime('%Y-%m-%d') }}. We look at every request by hand and mail you if it is approved.</p>
+{% elif account.selfhost %}
+{% if keyreq and keyreq.status == "approved" and not keyreq.delivered_key_id %}
+<p class="note">Approved. Claim the key above — it is shown once.</p>
+{% elif freekeys %}
+<p class="note">Your free keys are in the list above. Reads with them are free up to the daily limit.</p>
+{% else %}
+<p class="note">No free key active right now — make one above. Up to two can be active.</p>
+{% endif %}
+{% endif %}
+{% if not account.selfhost and not (keyreq and keyreq.status == "pending") %}
+{% if keyreq and keyreq.status == "rejected" %}<p class="note">Your earlier request was declined. You can ask again.</p>{% endif %}
+<p class="note">This key is for your own self-hosted Calodex: your own use, not for resale or for serving others. The data keeps the licence each field names. Keep the attributions. The Open Food Facts layer is ODbL-1.0. No uptime promise: the service can be down or change, and a key that abuses it can be paused.</p>
+<form method="post" action="/portal/request-key">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<button class="btn btn-secondary" type="submit">Request a free key</button>
+</form>
+{% endif %}
+</div>
 </section>
 
 <div class="cols">

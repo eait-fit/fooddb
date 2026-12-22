@@ -124,10 +124,26 @@ RapidAPI, a request with the listing's `X-RapidAPI-Proxy-Secret`
 
 Open `/portal` (for example `https://food-api.eait.fit/portal`), enter your email and open the
 link that arrives. There you create read keys, see your credits and this month's requests, and buy a
-pack: 100,000 requests for EUR 29.99, paid once through Stripe, with no expiry and no free tier.
+pack: 100,000 requests for EUR 29.99, paid once through Stripe, with no expiry.
 Each read with your key costs one credit. At zero the API answers 402 with a link to the portal. A
 self-hosted setup can leave the portal off: it needs the Stripe and Resend settings in
 [deploy.md](deploy.md#selling-access).
+
+### A free key for a self-hosted Calodex
+
+Someone who runs their own Calodex asks for a free read key in the portal: the "Free key for
+self-hosted Calodex" card shows the terms, and the request reaches `/admin/key-requests` (and
+`FOODDB__BACKEND__ADMIN_EMAIL`) where an admin approves or rejects it — there is no automatic issue.
+An approved account claims the key from the same card, sees it once, and manages it like any key
+(list, revoke, rotate); while the account holds fewer than two active free keys the card can mint
+another, so a revoked or lost key gets replaced without asking again. Free keys come only from that
+claim — the "Create a key" button keeps making the usual paid keys, approved or not. A free key is
+read-only, capped at 1,000 requests and 5 snapshot exports a day (over it: 429 with `Retry-After`),
+up to two active free keys, and its reads never draw a credit — they still count in "Requests this
+month". The day counters belong to the account, so revoking a key and claiming or making another
+does not reset them. A day-limited key shows its cap in `api_key.day_limit`; the day window resets
+at UTC midnight. An admin can pause a self-host account on `/admin` (Self-host off): its keys keep
+working, but it claims and requests nothing while off.
 
 ## MCP
 

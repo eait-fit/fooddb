@@ -6,12 +6,12 @@ from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from email.utils import format_datetime
 
-from fastapi import APIRouter, Header, HTTPException, Response
+from fastapi import APIRouter, Header, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic_core import to_json
 from sqlalchemy import text
 
-from fooddb import resolve
+from fooddb import accounts, auth, resolve
 from fooddb.db import engine
 
 BATCH = 1000
@@ -76,10 +76,10 @@ def list_snapshots() -> dict:
 
 
 @router.get("/{day}/export")
-def export(day: date, include: str | None = None, accept_encoding: str = Header(""),
+def export(request: Request, day: date, include: str | None = None, accept_encoding: str = Header(""),
            if_none_match: str = Header("")) -> Response:
     """The current snapshot as NDJSON; `day` names it, and only the current day answers. Send the
-    ETag back in If-None-Match to skip an unchanged snapshot."""
+    ETag back in If-None-Match to skip an unchanged snapshot — a 304 spends no export."""
     built = built_at(day)
     if built is None:
         raise HTTPException(404, f"no snapshot for {day.isoformat()}")
@@ -89,6 +89,14 @@ def export(day: date, include: str | None = None, accept_encoding: str = Header(
     sent = {t.strip().removeprefix("W/") for t in if_none_match.split(",")}
     if "*" in sent or etag.removeprefix("W/") in sent:
         return Response(status_code=304, headers=headers)
+    caller = getattr(request.state, "caller", None)
+    if caller is not None and caller.day_limit is not None:
+        # Account-scoped, like the request counter: a revoked key keeps its share of the day.
+        bucket = f"export:account:{caller.account_id}" if caller.account_id is not None else f"export:{caller.key_id}"
+        hits, retry_after = auth.hit(bucket, "day")
+        if hits > accounts.SELFHOST_EXPORTS_PER_DAY:
+            raise HTTPException(429, f"rate limit: {accounts.SELFHOST_EXPORTS_PER_DAY} snapshot exports per day",
+                                {"Retry-After": str(max(retry_after, 1))})
     body = lines(day, include)
     if "gzip" in accept_encoding:
         body, headers["Content-Encoding"] = gzipped(body), "gzip"

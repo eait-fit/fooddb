@@ -1,17 +1,23 @@
-"""The admin panel pages next to the SQLAdmin model views: Overview, Jobs, Requests and Users. Each page is server-rendered.
-The actions are POST forms, because SQLAdmin builds its own actions as GET links. Each form carries the CSRF token of the
-admin session (a random value in the signed session cookie), and each action records the admin key's name.
+"""The admin panel pages next to the SQLAdmin model views: Overview, Jobs, Requests, Users and Key requests.
+Each page is server-rendered. The actions are POST forms, because SQLAdmin builds its own actions as GET links.
+Each form carries the CSRF token of the admin session (a random value in the signed session cookie), and each
+action records the admin key's name.
 SQLAdmin registers exposed methods last line first, and the last one names the menu link: `page` stays first."""
 
 import hmac
+import logging
+import os
 import secrets
 
+import httpx
 from sqladmin import BaseView, Flash, expose
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 
-from fooddb import ops
+from fooddb import mail, ops
+
+log = logging.getLogger(__name__)
 
 
 def _csrf(request: Request) -> str:
@@ -119,6 +125,17 @@ class UsersView(BaseView):
             return _back(request, "users", str(e), ok=False)
         return _back(request, "users", "unlimited " + ("on" if form.get("on") == "1" else "off"))
 
+    @expose("/users/{account_id:int}/selfhost", methods=["POST"], identity="users-selfhost")
+    async def selfhost(self, request: Request):
+        if (form := await _form(request)) is None:
+            return EXPIRED
+        try:
+            await run_in_threadpool(ops.set_selfhost, request.path_params["account_id"], form.get("on") == "1",
+                                    request.session["key_name"])
+        except LookupError as e:
+            return _back(request, "users", str(e), ok=False)
+        return _back(request, "users", "self-host " + ("on" if form.get("on") == "1" else "off"))
+
     @expose("/keys/{key_id:int}/revoke", methods=["POST"], identity="users-revoke")
     async def revoke(self, request: Request):
         if (form := await _form(request)) is None:
@@ -128,3 +145,43 @@ class UsersView(BaseView):
             return _back(request, "users", "that is the key of this session: revoke it from the CLI", ok=False)
         name = await run_in_threadpool(ops.revoke_key, key_id, request.session["key_name"])
         return _back(request, "users", f"revoked {name}" if name else "no such active key", ok=name is not None)
+
+
+class KeyRequestsView(BaseView):
+    """Free self-host key requests: a signed-in account asks, an admin approves or rejects. Approving
+    marks the account self-host and mails the requester that the key can be claimed in the portal."""
+
+    name = "Key requests"
+    category = "Customers"
+    icon = "fa-solid fa-key"
+
+    @expose("/key-requests", identity="key-requests")
+    async def page(self, request: Request):
+        return await _render(self, request, "admin_key_requests.html", {"items": await run_in_threadpool(ops.key_requests_report)},
+                             "Free keys for self-hosted Calodex, pending first")
+
+    async def _decide(self, request: Request, approve: bool):
+        if (form := await _form(request)) is None:
+            return EXPIRED
+        try:
+            row = await run_in_threadpool(ops.decide_key_request, request.path_params["request_id"], approve,
+                                          request.session["key_name"])
+        except LookupError as e:
+            return _back(request, "key-requests", str(e), ok=False)
+        if approve:
+            base = os.environ.get("FOODDB__BACKEND__PUBLIC_URL", "").rstrip("/")
+            try:
+                await run_in_threadpool(mail.send, row["email"], "fooddb: your key request was approved",
+                                        "Your request for a free fooddb key for a self-hosted Calodex was approved. "
+                                        f"Sign in to the portal to claim it{': ' + base + '/portal' if base else ''}.\n")
+            except (httpx.HTTPError, RuntimeError) as e:
+                log.warning("approval mail for request %s failed: %s", row["request"], type(e).__name__)
+        return _back(request, "key-requests", f"{row['email']}: {row['request']} " + ("approved" if approve else "rejected"))
+
+    @expose("/key-requests/{request_id:int}/approve", methods=["POST"], identity="key-requests-approve")
+    async def approve(self, request: Request):
+        return await self._decide(request, True)
+
+    @expose("/key-requests/{request_id:int}/reject", methods=["POST"], identity="key-requests-reject")
+    async def reject(self, request: Request):
+        return await self._decide(request, False)

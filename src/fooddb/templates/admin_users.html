@@ -27,7 +27,7 @@
       <thead><tr><th>Account</th><th class="num">Credits</th><th class="num">Requests this month</th><th class="num">Purchases</th><th>Since (UTC)</th><th data-nosort>Credits and plan</th><th data-nosort>Keys</th></tr></thead>
       <tbody>
       {% for a in accounts %}<tr>
-        <td><strong>{{ a.email }}</strong> <span class="text-muted">#{{ a.id }}</span>{% if a.unlimited %} <span class="badge bg-blue-lt">unlimited</span>{% endif %}</td>
+        <td><strong>{{ a.email }}</strong> <span class="text-muted">#{{ a.id }}</span>{% if a.unlimited %} <span class="badge bg-blue-lt">unlimited</span>{% endif %}{% if a.selfhost %} <span class="badge bg-green-lt">self-host</span>{% endif %}</td>
         <td class="num">{{ "{:,}".format(a.credits) }}</td>
         <td class="num">{{ "{:,}".format(a.used) }}</td>
         <td class="num" data-v="{{ a.purchases }}">{{ a.purchases }} <span class="text-muted small">({{ "{:,}".format(a.bought) }} credits)</span></td>
@@ -39,6 +39,7 @@
             <button class="btn btn-outline-primary" type="submit">Grant</button>
           </form>
           {{ post(url_for("admin:view-users-unlimited", account_id=a.id), csrf, "Unlimited off" if a.unlimited else "Set unlimited", "btn-sm btn-outline-secondary", {"on": "0" if a.unlimited else "1"}) }}
+          {% if a.selfhost %}{{ post(url_for("admin:view-users-selfhost", account_id=a.id), csrf, "Self-host off", "btn-sm btn-outline-danger", {"on": "0"}) }}{% endif %}
         </td>
         <td><details><summary>{{ a.api_keys|length }} key{{ "" if a.api_keys|length == 1 else "s" }}</summary>{{ keys_table(a.api_keys) }}</details></td>
       </tr>{% else %}<tr><td colspan="7" class="text-muted">No account matches.</td></tr>{% endfor %}

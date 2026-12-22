@@ -1,0 +1,36 @@
+{% extends "sqladmin/layout.html" %}
+{% from "admin_macros.html" import ts, post %}
+{% block content %}
+<div class="col-12"><div class="w-100">
+  <div class="card">
+    <div class="card-header">
+      <h3 class="card-title">Key requests</h3>
+      <div class="ms-auto"><span class="text-muted small">Free keys for self-hosted Calodex, pending first.</span></div>
+    </div>
+    <div class="table-responsive">
+    <table class="table table-vcenter card-table" id="key-requests" data-sortable>
+      <thead><tr><th>Account</th><th>Requested (UTC)</th><th>Status</th><th data-nosort></th></tr></thead>
+      <tbody>
+      {% for r in items %}<tr>
+        <td><strong>{{ r.email }}</strong></td>
+        <td>{{ ts(r.created_at) }}</td>
+        <td>
+          {% if r.status == "pending" %}<span class="badge bg-yellow-lt">pending</span>
+          {% elif r.status == "approved" %}<span class="badge bg-green-lt">approved</span>
+            <span class="text-muted small">by {{ r.decided_by }} · {{ ts(r.decided_at) }}{% if r.delivered_key_id %} · claimed{% endif %}</span>
+          {% else %}<span class="badge bg-red-lt">rejected</span>
+            <span class="text-muted small">by {{ r.decided_by }} · {{ ts(r.decided_at) }}</span>{% endif %}
+        </td>
+        <td class="text-end text-nowrap">
+          {% if r.status == "pending" %}
+          {{ post(url_for("admin:view-key-requests-approve", request_id=r.id), csrf, "Approve", "btn-sm btn-success") }}
+          {{ post(url_for("admin:view-key-requests-reject", request_id=r.id), csrf, "Reject", "btn-sm btn-outline-danger") }}
+          {% endif %}
+        </td>
+      </tr>{% else %}<tr><td colspan="4" class="text-muted">No requests yet.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </div>
+</div></div>
+{% endblock %}

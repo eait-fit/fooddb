@@ -110,7 +110,7 @@ def requests_report(hours: int) -> dict:
 def users_report(q: str = "") -> dict:
     q = q.strip().lower()[:100]
     accounts = _rows("""
-        select a.id, a.email, a.credits, a.unlimited, a.created_at,
+        select a.id, a.email, a.credits, a.unlimited, a.selfhost, a.created_at,
                coalesce((select requests from usage_month u where u.account_id = a.id
                          and u.month = date_trunc('month', now() at time zone 'utc')::date), 0) used,
                (select count(*) from purchase p where p.account_id = a.id) purchases,
@@ -149,6 +149,16 @@ def set_unlimited(account_id: int, on: bool, by: str) -> None:
         audit(conn, by, "set-unlimited", {"account": account_id, "unlimited": on})
 
 
+def set_selfhost(account_id: int, on: bool, by: str) -> None:
+    """Switch an account's self-host approval off (or back on): its free keys keep working, but it can
+    claim or request no more while off — that is how a misusing free account gets paused."""
+    with engine().begin() as conn:
+        if conn.execute(text("update account set selfhost = :u where id = :a returning id"),
+                        {"u": on, "a": account_id}).scalar() is None:
+            raise LookupError(f"account {account_id} not found")
+        audit(conn, by, "set-selfhost", {"account": account_id, "selfhost": on})
+
+
 def revoke_key(key_id: int, by: str) -> str | None:
     """Revoke an active key. Returns its name, or None when it is no active key."""
     with engine().begin() as conn:
@@ -157,6 +167,37 @@ def revoke_key(key_id: int, by: str) -> str | None:
         if name is not None:
             audit(conn, by, "revoke-key", {"key": key_id, "name": name})
     return name
+
+
+def key_requests_report() -> list[dict]:
+    """Every self-host key request, pending first then newest."""
+    return _rows("""
+        select r.id, r.status, r.created_at, r.decided_at, r.decided_by, r.delivered_key_id, a.email
+        from key_request r join account a on a.id = r.account_id
+        order by (r.status = 'pending') desc, r.id desc""")
+
+
+def decide_key_request(request_id: int, approve: bool, by: str) -> dict:
+    """Approve or reject a pending request. Approving marks the account self-host, so the portal can
+    mint it a free key. Returns the decided row. LookupError: the request is decided already.
+    The account row is written before the request row — the lock order request_key and claim_key
+    hold — so a concurrent request or claim cannot deadlock the decision."""
+    status = "approved" if approve else "rejected"
+    with engine().begin() as conn:
+        account_id = conn.execute(text("select account_id from key_request where id = :r"),
+                                  {"r": request_id}).scalar()
+        if account_id is None:
+            raise LookupError(f"key request {request_id} is not pending")
+        if approve:
+            conn.execute(text("update account set selfhost = true where id = :a"), {"a": account_id})
+        row = conn.execute(text("update key_request set status = :s, decided_at = now(), decided_by = :by "
+                                "where id = :r and status = 'pending' returning id"),
+                           {"s": status, "by": by, "r": request_id}).mappings().first()
+        if row is None:
+            raise LookupError(f"key request {request_id} is not pending")
+        audit(conn, by, f"key-request-{'approve' if approve else 'reject'}", {"request": request_id, "account": account_id})
+        email = conn.execute(text("select email from account where id = :a"), {"a": account_id}).scalar_one()
+    return {"request": request_id, "account_id": account_id, "email": email}
 
 
 def _target(fetcher: str):
