@@ -11,12 +11,14 @@ from fooddb import ingest
 from fooddb.fetchers import download
 from fooddb.fetchers.xlsx import rows
 
-PAGE = "https://ciqual.anses.fr/cms/en/node/20"
+PAGE = ("https://entrepot.recherche.data.gouv.fr/api/datasets/:persistentId/"
+        "?persistentId=doi:10.57745/RDMHWY")
+ACCESS = "https://entrepot.recherche.data.gouv.fr/api/access/datafile/:persistentId?persistentId="
 FETCHER = "ciqual"
 CODE = "1"  # the fetcher's code version: bump it when the records a file yields can change (#63)
 LICENCE = "etalab-2.0"
 ATTRIBUTION = "Anses. Ciqual French food composition table (https://ciqual.anses.fr). Licence Ouverte / Etalab 2.0."
-RELEASE = re.compile(r"https?://[^\"'\s]*Table%20Ciqual%20\d{4}_ENG_(\d{4})_(\d{2})_(\d{2})\.xlsx")
+RELEASE = re.compile(r"^Table Ciqual \d{4}_(ENG|FR)_(\d{4})_(\d{2})_(\d{2})\.xlsx$")
 
 # CIQUAL column (with "/" read as a space) → INFOODS tagname, as the table's own "INFOODS codes" sheet
 # maps them. "Carbohydrate" is available carbohydrate (CHOAVL). "Fibres" is total dietary fibre (AOAC).
@@ -79,22 +81,32 @@ def french_names(xlsx) -> dict[str, str]:
             and (code := (row[c] or "").strip()) and (name := (row[n] or "").strip())}
 
 
-def newest(page: str) -> tuple[str, datetime]:
-    """The newest English Excel release linked from the download page, and its date."""
-    found = {m.group(0): datetime(*map(int, m.groups()), tzinfo=UTC) for m in RELEASE.finditer(page)}
-    if not found:
-        raise RuntimeError(f"ciqual: no release linked from {PAGE}; the page layout changed")
-    return max(found.items(), key=lambda kv: kv[1])
+def newest(dataset: dict) -> tuple[tuple[str, str], str, datetime]:
+    """The download addresses of the newest English release and its French twin in the dataset
+    record, the English file name (the ref) and the release date. ANSES moved the table off the
+    ciqual.anses.fr CMS in late 2025 to the Recherche Data Gouv dataverse (doi:10.57745/RDMHWY)."""
+    try:
+        files = {f["dataFile"].get("filename") or f["label"]: f["dataFile"]["persistentId"]
+                 for f in dataset["data"]["latestVersion"]["files"]}
+    except (KeyError, TypeError) as e:
+        raise RuntimeError(f"ciqual: {PAGE} did not answer a dataset record; the record layout changed") from e
+    eng = {name: datetime(*map(int, m.groups()[1:]), tzinfo=UTC)
+           for name in files if (m := RELEASE.match(name)) and m.group(1) == "ENG"}
+    if not eng:
+        raise RuntimeError(f"ciqual: no English Excel release in {PAGE}; the dataset changed")
+    name = max(eng, key=eng.get)
+    if (fr := name.replace("_ENG_", "_FR_")) not in files:
+        raise RuntimeError(f"ciqual: no French twin {fr} in the dataset")
+    return ((ACCESS + files[name], ACCESS + files[fr]), name, eng[name])
 
 
 def fetch(force: bool = False) -> tuple[int, int] | None:
     r = httpx.get(PAGE, timeout=60, follow_redirects=True)
     r.raise_for_status()
-    url, observed_at = newest(r.text)
-    ref = url.rsplit("/", 1)[1]
+    (eng, fr), ref, observed_at = newest(r.json())
     if not force and ingest.already_done(FETCHER, ref, code=CODE):
         return None
-    with tempfile.TemporaryFile() as tmp, tempfile.TemporaryFile() as fr:
-        download(url, tmp)
-        download(url.replace("_ENG_", "_FR_"), fr)  # the same release's French edition
-        return ingest.run(FETCHER, ref, records(tmp, observed_at, french_names(fr)), code=CODE)
+    with tempfile.TemporaryFile() as tmp, tempfile.TemporaryFile() as fr_file:
+        download(eng, tmp)
+        download(fr, fr_file)  # the same release's French edition
+        return ingest.run(FETCHER, ref, records(tmp, observed_at, french_names(fr_file)), code=CODE)

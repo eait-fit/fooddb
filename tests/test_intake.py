@@ -104,14 +104,30 @@ def test_ciqual_reads_the_french_names_of_the_same_release(tmp_path):
         ciqual.french_names(FIXTURES / "ciqual.xlsx")
 
 
-def test_ciqual_finds_the_newest_release_on_its_download_page():
+def test_ciqual_finds_the_newest_release_in_the_recherche_data_gouv_dataset():
+    """ANSES moved the table off its CMS in 2025; the dataset record on Recherche Data Gouv is a
+    Dataverse dataset JSON (recorded 2025-12, trimmed to the files list's shape)."""
     from fooddb.fetchers import ciqual
 
-    page = ('<a href="https://ciqual.anses.fr/cms/sites/default/files/inline-files/Table%20Ciqual%202025_ENG_2025_11_03.xlsx">'
-            '<a href="https://ciqual.anses.fr/cms/sites/default/files/inline-files/Table%20Ciqual%202020_ENG_2020_07_07.xlsx">'
-            '<a href="https://ciqual.anses.fr/cms/sites/default/files/inline-files/Table%20Ciqual%202025_FR_2025_11_03.xlsx">')
-    url, observed = ciqual.newest(page)
-    assert url.endswith("Table%20Ciqual%202025_ENG_2025_11_03.xlsx") and observed == datetime(2025, 11, 3, tzinfo=UTC)
+    def entry(name, pid):
+        return {"label": name, "dataFile": {"persistentId": pid, "filename": name}}
+
+    dataset = {"status": "OK", "data": {"latestVersion": {"versionState": "RELEASED", "files": [
+        entry("Table Ciqual 2025_ENG_2025_11_03.xlsx", "doi:10.57745/ENGPID"),
+        entry("Table Ciqual 2020_ENG_2020_07_07.xlsx", "doi:10.57745/OLDPID"),
+        entry("Table Ciqual 2020_FR_2020_07_07.xlsx", "doi:10.57745/OLDPIDFR"),
+        entry("Table Ciqual 2025_FR_2025_11_03.xlsx", "doi:10.57745/FRPID"),
+        entry("compo_2025_11_03.xml", "doi:10.57745/XMLPID"),
+    ]}}}
+    (eng, fr), ref, observed = ciqual.newest(dataset)
+    assert eng.endswith("doi:10.57745/ENGPID") and fr.endswith("doi:10.57745/FRPID")
+    assert ref == "Table Ciqual 2025_ENG_2025_11_03.xlsx" and observed == datetime(2025, 11, 3, tzinfo=UTC)
+
+    for broken in ({}, {"data": {"latestVersion": {"files": []}}},
+                   {"data": {"latestVersion": {"files": [f for f in dataset["data"]["latestVersion"]["files"]
+                                                        if "_FR_" not in f["label"]]}}}):
+        with pytest.raises(RuntimeError):
+            ciqual.newest(broken)
 
 
 def test_fineli_reads_its_csv_package_into_available_carbohydrate_and_kcal():
