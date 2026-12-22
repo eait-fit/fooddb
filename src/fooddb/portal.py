@@ -108,7 +108,8 @@ def _flashed(request: Request) -> str | None:
 def _dashboard(request: Request, account: dict, status: int = 200, **context):
     return page(request, "portal.html", status, **{
         "account": account, "keys": accounts.keys(account["id"]), "used": accounts.requests_this_month(account["id"]),
-        "purchases": accounts.purchases(account["id"]), "new_key": None, "base": _base(request),
+        "purchases": accounts.purchases(account["id"]), "keyreq": accounts.request_state(account["id"]),
+        "new_key": None, "base": _base(request),
         "pack": {"price": billing.PACK_CENTS / 100, "credits": billing.credits_per_pack()}} | context)
 
 
@@ -186,6 +187,31 @@ def revoke_key(key_id: int, account: dict = ACCOUNT):
     if not accounts.revoke_key(account["id"], key_id):
         raise HTTPException(404, "no such active key")
     return RedirectResponse("/portal", 303, headers=HEADERS)
+
+
+@router.post("/portal/request-key", dependencies=[CSRF_OK])
+def request_key(request: Request, account: dict = ACCOUNT):
+    """Queue this account for a free self-host key and tell us about a new request. The row is what the
+    admin page decides from: it lands before the mail, so a mail failure never hides a request."""
+    if accounts.request_key(account["id"]):
+        if to := os.environ.get("FOODDB__BACKEND__ADMIN_EMAIL"):
+            try:
+                mail.send(to, "fooddb: self-host key request",
+                          f"{account['email']} asks for a free self-host key. Decide at /admin/key-requests.\n")
+            except (httpx.HTTPError, RuntimeError):
+                log.exception("key-request mail for %s failed", account["email"])
+    return RedirectResponse("/portal", 303, headers=HEADERS)
+
+
+@router.post("/portal/keys/claim", dependencies=[CSRF_OK])
+def claim_key(request: Request, account: dict = ACCOUNT):
+    """Mint the approved free key and show it once, like a created key. Claiming twice mints nothing."""
+    token = accounts.claim_key(account["id"])
+    if token is None:
+        return _dashboard(request, account, 409, error="No approved key request waits for a key.")
+    response = RedirectResponse("/portal", 303, headers=HEADERS)
+    _cookie(response, request, FLASH, _flash().dumps(token), max_age=60)
+    return response
 
 
 @router.post("/portal/buy", dependencies=[CSRF_OK])

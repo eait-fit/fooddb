@@ -159,6 +159,31 @@ def revoke_key(key_id: int, by: str) -> str | None:
     return name
 
 
+def key_requests_report() -> list[dict]:
+    """Every self-host key request, pending first then newest."""
+    return _rows("""
+        select r.id, r.status, r.created_at, r.decided_at, r.decided_by, r.delivered_key_id, a.email
+        from key_request r join account a on a.id = r.account_id
+        order by (r.status = 'pending') desc, r.id desc""")
+
+
+def decide_key_request(request_id: int, approve: bool, by: str) -> dict:
+    """Approve or reject a pending request. Approving marks the account self-host, so the portal mints
+    day-limited keys for it. Returns the decided row. LookupError: the request is decided already."""
+    status = "approved" if approve else "rejected"
+    with engine().begin() as conn:
+        row = conn.execute(text("update key_request set status = :s, decided_at = now(), decided_by = :by "
+                                "where id = :r and status = 'pending' returning account_id"),
+                           {"s": status, "by": by, "r": request_id}).mappings().first()
+        if row is None:
+            raise LookupError(f"key request {request_id} is not pending")
+        if approve:
+            conn.execute(text("update account set selfhost = true where id = :a"), {"a": row["account_id"]})
+        audit(conn, by, f"key-request-{'approve' if approve else 'reject'}", {"request": request_id, "account": row["account_id"]})
+        email = conn.execute(text("select email from account where id = :a"), {"a": row["account_id"]}).scalar_one()
+    return {"request": request_id, "account_id": row["account_id"], "email": email}
+
+
 def _target(fetcher: str):
     if fetcher not in health.watched():
         raise ValueError(f"{fetcher} is not a fetcher that is switched on")

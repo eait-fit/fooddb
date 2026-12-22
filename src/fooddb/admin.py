@@ -350,5 +350,6 @@ def mount(app: FastAPI) -> None:
     admin.add_base_view(adminpages.JobsView)
     admin.add_base_view(adminpages.RequestsView)
     admin.add_base_view(adminpages.UsersView)
+    admin.add_base_view(adminpages.KeyRequestsView)
     admin.add_view(AccountView)
     admin.add_view(PurchaseView)
