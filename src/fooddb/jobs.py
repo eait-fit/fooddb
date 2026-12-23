@@ -162,6 +162,7 @@ def schedule() -> None:
     """Periodic fetches. Idempotent: re-registering updates the schedule."""
     q = queue()
     q.schedule(fetch_off_deltas, run_every=timedelta(hours=6))
+    q.schedule(group_products, cron="0 2 * * *", priority=Priority.BATCH)  # nightly: groups re-checked before
     q.schedule(build_snapshot, cron="30 2 * * *")  # nightly: what the API serves the next day
     q.schedule(dump_odbl, cron="0 4 1 * *", priority=Priority.BATCH)  # monthly ODbL dump of the OFF layer
     q.schedule(prune_request_log, cron=PRUNE_CRON, priority=Priority.BATCH)
