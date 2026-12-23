@@ -136,6 +136,13 @@ class TestRetirePlan:
         steps = dev_clean.retire_plan(wt, self.main, exists=True,
                                       claimed={"fooddb", "fooddb_x"})
         assert not any("drop" in s.label for s in steps)
+        # ...and a test name that is not the derived one vetoes it too — `db.sh` drops the
+        # name the FILE holds (the reviewer's repro dropped `fooddb` through this door).
+        (wt / ".env.worktree").write_text(
+            "FOODDB_DB_NAME=fooddb_done\nFOODDB_TEST_DB_NAME=fooddb\n")
+        steps = dev_clean.retire_plan(wt, self.main, exists=True, claimed=set())
+        assert not any("drop" in s.label for s in steps)
+        assert "test name" in dev_clean.env_db_problem(wt, set())
 
 
 class TestPidfiles:
@@ -161,6 +168,63 @@ class TestPidfiles:
         # Whatever the plan said, the last step before a drop refuses these.
         assert dev_clean.db_still_orphan("fooddb") == "it is the main database"
         assert dev_clean.db_still_orphan("fooddb__test") == "it is the main database"
+
+    def test_db_still_orphan_fails_closed_when_git_does_not_answer(self, monkeypatch):
+        def boom():
+            raise subprocess.CalledProcessError(1, "git worktree list")
+        monkeypatch.setattr(dev_clean.dev_env, "worktrees", boom)
+        assert dev_clean.db_still_orphan("fooddb_x") == "its claims could not be re-read"
+
+    def test_kill_guard_rechecks_the_pid(self, monkeypatch):
+        monkeypatch.setattr(dev_clean, "cwds", lambda: {7: "/repo/gone", 8: "/elsewhere"})
+        monkeypatch.setattr(dev_clean, "process_table",
+                            lambda: {7: (1, "fooddb serve"), 8: (1, "vim")})
+        assert dev_clean.kill_guard(7, "/repo/gone") is None
+        assert dev_clean.kill_guard(9, "/repo/gone") == "it already exited"
+        assert "recycled" in dev_clean.kill_guard(8, "/repo/gone")
+        monkeypatch.setattr(dev_clean, "process_table", lambda: {7: (1, "bash")})
+        assert "not ours" in dev_clean.kill_guard(7, "/repo/gone")
+        monkeypatch.setattr(dev_clean, "cwds", lambda: None)
+        assert "could not be re-listed" in dev_clean.kill_guard(7, "/repo/gone")
+
+    def test_dumps_guard_rechecks_the_tree(self, monkeypatch):
+        monkeypatch.setattr(dev_clean, "cwds", lambda: {7: "/repo/wt/dumps"})
+        assert dev_clean.dumps_guard("/repo/wt") == "a process is running in it now"
+        monkeypatch.setattr(dev_clean, "cwds", lambda: None)
+        assert "could not be re-listed" in dev_clean.dumps_guard("/repo/wt")
+        monkeypatch.setattr(dev_clean, "cwds", lambda: {7: "/elsewhere"})
+        assert dev_clean.dumps_guard("/repo/wt") is None
+
+    def test_a_retire_probes_its_own_database(self, tmp_path, monkeypatch):
+        """The same hand-made rows that keep an orphan alive keep a retiring tree's db."""
+        wt = tmp_path / "wt"
+        (wt / "scripts").mkdir(parents=True)
+        (wt / "scripts" / "db.sh").touch()
+        (wt / ".env.worktree").write_text("FOODDB_DB_NAME=fooddb_x\n")
+        monkeypatch.setattr(dev_clean, "pg_running", lambda: True)
+        empty = {"merge_log": 0, "cannot_link": 0, "food_name": 0, "observation": 0}
+        monkeypatch.setattr(dev_clean, "db_human_rows",
+                            lambda n: {**empty, "observation": 3})
+        assert "hand-made rows" in dev_clean.retire_db_problem(wt)
+        monkeypatch.setattr(dev_clean, "db_human_rows", lambda n: None)
+        assert "could not be read" in dev_clean.retire_db_problem(wt)
+        monkeypatch.setattr(dev_clean, "db_human_rows", lambda n: dict(empty))
+        assert dev_clean.retire_db_problem(wt) is None
+
+    def test_branch_still_free(self, repo, monkeypatch):
+        root, _ = repo
+        trees = [(root / "unmerged", "unmerged"), (root / "main", "main")]
+        monkeypatch.setattr(dev_clean.dev_env, "worktrees", lambda: trees)
+        assert dev_clean.branch_still_free("unmerged") == \
+            f"checked out in {root}/unmerged"
+        assert dev_clean.branch_still_free("merged-branch") is None
+        gd = subprocess.run(
+            ["git", "-C", str(root / "unmerged"), "rev-parse", "--git-dir"],
+            capture_output=True, text=True).stdout.strip()
+        gd = Path(gd) if Path(gd).is_absolute() else root / "unmerged" / gd
+        (gd / "rebase-merge").mkdir()
+        (gd / "rebase-merge" / "head-name").write_text("refs/heads/merged-branch\n")
+        assert "mid-rebase" in dev_clean.branch_still_free("merged-branch")
 
     def test_no_cwd_answer_means_no_excused_pids(self, tmp_path):
         wt = tmp_path / "wt"
@@ -318,6 +382,20 @@ def make_repo(root: Path) -> tuple[Path, Path]:
     git(root / "detached", "add", "d")
     git(root / "detached", "commit", "-qm", "d")
 
+    # A branch whose MERGE COMMIT alone adds work: its parents are both on main, so
+    # `git cherry` sees nothing — the reviewer's repro deleted exactly this.
+    git(main, "worktree", "add", "-q", "-b", "mrgw", str(root / "mrgw"))
+    (main / "x.txt").write_text("x\n")
+    git(main, "add", "x.txt")
+    git(main, "commit", "-qm", "x")
+    git(main, "push", "-q", "origin", "main")
+    subprocess.run(["git", "-C", str(root / "mrgw"), "merge", "--no-commit", "main"],
+                   capture_output=True, check=True)
+    (root / "mrgw" / "w.txt").write_text("work only the merge holds\n")
+    git(root / "mrgw", "add", "w.txt")
+    git(root / "mrgw", "commit", "-qm", "merge main, plus work")
+    git(main, "worktree", "remove", "--force", str(root / "mrgw"))
+
     # A merged local branch checked out nowhere.
     git(main, "branch", "merged-branch")
     # And an unmerged one.
@@ -366,6 +444,8 @@ class TestOnARealRepository:
         assert "KEEP  branch main" in out
         assert "DELETE branch merged-branch" in out
         assert "KEEP  branch unmerged-branch" in out
+        # Its merge commit alone adds a file — cherry cannot see that work.
+        assert "KEEP  branch mrgw" in out and "DELETE branch mrgw" not in out
         # The dumps dir: the oldest dump pair, the half download, the hand file and the
         # stale match dir go; the newest three days do not.
         assert re.search(r"RM +.*2026-01-01\.json  ", out)
@@ -452,6 +532,24 @@ class TestOnARealRepository:
         code, out = clean(root, "retire", str(unmerged))
         assert code == 1 and "fooddb" in out and "env" in out
         assert unmerged.is_dir()
+        # ...and through the test-name door: the file names the names, not the derivation.
+        (unmerged / ".env.worktree").write_text(
+            "FOODDB_DB_NAME=fooddb_unmerged\nFOODDB_TEST_DB_NAME=fooddb\n")
+        code, out = clean(root, "retire", str(unmerged))
+        assert code == 1 and "test name" in out
+        assert unmerged.is_dir()
+
+    def test_retire_refuses_a_tree_holding_another_worktree(self, fresh_repo):
+        root, _ = fresh_repo
+        code, out = clean(root, "retire", str(root / "outer"))
+        assert code == 1 and "holds another worktree" in out
+        assert (root / "outer" / ".cache" / "inner").is_dir()
+
+    def test_retire_stash_refuses_a_detached_head_with_unpushed_commits(self, fresh_repo):
+        root, _ = fresh_repo
+        code, out = clean(root, "retire", str(root / "detached"), "--decide=stash")
+        assert code == 1 and "detached" in out
+        assert (root / "detached").is_dir()
 
     def test_a_process_keeps_the_dumps_it_may_be_writing(self, fresh_repo):
         """Any process rooted in the tree — not only `fooddb serve|worker` — keeps its
@@ -533,3 +631,36 @@ class TestInteractive:
             on_prompt=lambda: (root / "done" / "late.txt").write_text("started\n"))
         assert "skipped" in out and "uncommitted" in out
         assert (root / "done" / "late.txt").exists()
+
+    def test_a_writer_started_during_the_prompt_keeps_its_dumps(self, fresh_repo):
+        root, _ = fresh_repo
+        dumps = root / "unmerged" / "dumps"
+        dumps.mkdir()
+        (dumps / "live.part").write_text("half")
+        holder = {}
+
+        def start():
+            holder["p"] = subprocess.Popen(["sleep", "300"], cwd=dumps)
+
+        try:
+            code, out = in_pty(root, b"y\n", on_prompt=start)
+        finally:
+            holder.get("p") and holder["p"].terminate()
+        # The second plan is taken after the prompt — it sees the writer and keeps the dir.
+        assert "a process is running" in out and (dumps / "live.part").exists()
+
+    def test_a_branch_checked_out_during_the_prompt_is_not_deleted(self, fresh_repo):
+        root, _ = fresh_repo
+
+        def add_wt():
+            subprocess.run(
+                ["git", "-C", str(root / "main"), "worktree", "add", "-q",
+                 str(root / "wt2"), "merged-branch"], check=True, capture_output=True)
+
+        code, out = in_pty(root, b"y\n", on_prompt=add_wt)
+        assert code == 0, out
+        # The second plan sees wt2 holding merged-branch: KEEP, no delete was ever listed.
+        assert (root / "wt2").is_dir()
+        r = subprocess.run(["git", "-C", str(root / "main"), "rev-parse", "--verify",
+                            "refs/heads/merged-branch"], capture_output=True)
+        assert r.returncode == 0
