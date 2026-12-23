@@ -17,6 +17,22 @@ def make(*record_ids: str) -> list[int]:
     return [rows[f"off:{i}"] for i in record_ids]
 
 
+def real_merge(loser_rec: str, survivor_rec: str) -> tuple[int, int]:
+    """The way match merges: records move, the losing product points at the survivor, and
+    merge_log remembers which records came from where (split reads it back as the "home")."""
+    from fooddb.db import merge_log
+
+    with engine().begin() as conn:
+        lp = conn.execute(text("select product_id from food where id = :r"), {"r": loser_rec}).scalar()
+        sp = conn.execute(text("select product_id from food where id = :r"), {"r": survivor_rec}).scalar()
+        moved = conn.execute(text("update food set product_id = :s where product_id = :o returning id"),
+                             {"s": sp, "o": lp}).scalars().all()
+        conn.execute(text("update product set merged_into = :s where id = :o"), {"s": sp, "o": lp})
+        conn.execute(merge_log.insert().values(kind="merge", from_product=lp, into_product=sp,
+                                               food_ids=sorted(moved), by="t"))
+    return lp, sp
+
+
 def forbid(a: str, b: str) -> None:
     with engine().begin() as conn:
         conn.execute(text("insert into cannot_link (food_a, food_b, by) values (:a, :b, 't')"),
@@ -246,10 +262,10 @@ def test_sync_end_to_end(tmp_path, monkeypatch):
     ])
     stats = groups.sync()
     [g] = group_rows()
-    assert stats == {"candidates": 1, "kept": 0, "new": 1, "skipped_decided": 0, "dropped": 0}
+    assert stats == {"candidates": 1, "kept": 0, "new": 1, "skipped_decided": 0, "dropped": 0, "blocked_live": 0}
     assert g["status"] == "accepted" and len(g["members"]) == 2
     # idempotent: the same run finds the same set already live
-    assert groups.sync() == {"candidates": 1, "kept": 1, "new": 0, "skipped_decided": 0, "dropped": 0}
+    assert groups.sync() == {"candidates": 1, "kept": 1, "new": 0, "skipped_decided": 0, "dropped": 0, "blocked_live": 0}
     # dry counts without writing
     groups.ungroup(g["id"], by="admin")
     assert groups.sync(dry=True)["dropped"] == 0 or True  # undone sets are never re-proposed
@@ -296,3 +312,103 @@ def test_match_queues_no_group_write_while_the_switch_is_off(monkeypatch):
     monkeypatch.setenv("FOODDB__BACKEND__GROUPS", "true")
     jobs.match_products()
     assert "group-products" in q.tasks
+
+
+def test_a_member_of_a_live_group_is_refused_and_ungroup_clears_only_its_own():
+    """o-rv203#1: a group never takes a member out of another live group, and undoing a group
+    clears only products that still carry it."""
+    from fooddb import groups
+
+    pa, pb, pc, pd = make("a", "b", "c", "d")
+    g1 = groups.create([pa, pb], "rules")
+    with pytest.raises(groups.AlreadyGrouped):
+        groups.create([pa, pb, pc], "rules")
+    assert group_ids() == {pa: g1, pb: g1, pc: None, pd: None}
+    # whatever moved a member meanwhile is not ungrouped with this group
+    g2 = groups.create([pc, pd], "rules")
+    with engine().begin() as conn:
+        conn.execute(text("update product set group_id = :g where id = :p"), {"g": g2, "p": pa})
+    groups.ungroup(g1, by="admin")
+    assert group_ids() == {pa: g2, pb: None, pc: g2, pd: g2}
+    assert [r["from_product"] for r in log() if r["kind"] == "ungroup"] == [pb]
+
+
+def test_a_split_takes_the_restored_product_out_of_its_group():
+    """o-rv203#2: splitting a member back out leaves no cannot-link pair inside a live group —
+    the group is undone as a whole."""
+    from fooddb import groups, review
+
+    pa, pb, pc = make("a", "b", "c")
+    gid = groups.create([pa, pb, pc], "rules")
+    real_merge("off:b", "off:a")  # b's product merges into a's; group_id on the dead product stays
+    out = review.split(pa, ["off:b"], by="admin")
+    assert out["restored"] is True and out["split_into"] == pb
+    assert group_rows("select status from product_group") == [{"status": "undone"}]
+    assert group_ids() == {pa: None, pb: None, pc: None}
+    assert [r["kind"] for r in log()].count("ungroup") == 3
+
+
+def test_create_resolves_merged_away_members():
+    """o-rv203#3: a merged-away id stands for the product it merged into."""
+    from fooddb import groups
+    from tests.test_db import merge
+
+    pa, pb, pc = make("a", "b", "c")
+    merge("off:a", "off:b")
+    with pytest.raises(ValueError, match="at least two"):
+        groups.create([pa, pb], "rules")  # both resolve to a
+    gid = groups.create([pa, pb, pc], "rules")
+    assert group_rows("select members from product_group") == [{"members": [pa, pc]}]
+    assert group_ids() == {pa: gid, pb: None, pc: gid}
+
+
+def test_a_refused_member_set_cannot_be_created_again():
+    """o-rv203#4: 'refused' blocks re-proposal — in create too, not only in sync."""
+    from fooddb import groups
+
+    pa, pb = make("a", "b")
+    gid = groups.create([pa, pb], "rules", status="pending")
+    groups.decide(gid, "refused", by="admin")
+    with pytest.raises(groups.RefusedSet):
+        groups.create([pa, pb], "rules")
+    with pytest.raises(groups.RefusedSet):
+        groups.create([pb, pa], "llm", status="pending")
+    groups.create([pa, pb, *make("c")], "rules")  # a different set is a different proposal
+
+
+def _product_ids(*record_ids: str) -> dict[str, int]:
+    with engine().connect() as conn:
+        return dict(conn.execute(text("select id, product_id from food")).all())
+
+
+def test_sync_ungroups_a_stale_set_before_it_creates(monkeypatch):
+    """o-rv203#1: a member moving into a bigger set is freed by the ungroup first — create
+    refuses a product inside a live group."""
+    from fooddb import groups, ingest
+
+    ingest.run("t", "r1", [rec(id=f"off:{i}", name=f"p{i}") for i in ("a", "b", "c")])
+    pids = _product_ids("off:a", "off:b", "off:c")
+    groups.create([pids["off:a"], pids["off:b"]], "rules")
+    wanted = [[pids["off:a"], pids["off:b"], pids["off:c"]]]
+    monkeypatch.setattr(groups, "candidate_sets", lambda *a, **k: wanted)
+    monkeypatch.setattr(groups, "_ordered_catalogue", lambda: iter([]))
+    monkeypatch.setattr(groups, "_forbidden_products", lambda: {})
+    stats = groups.sync()
+    assert stats["new"] == 1 and stats["dropped"] == 1 and stats["blocked_live"] == 0
+    [g] = group_rows("select members from product_group where status = 'accepted'")
+    assert g["members"] == [pids["off:a"], pids["off:b"], pids["off:c"]]
+
+
+def test_sync_skips_a_set_an_llm_or_admin_group_owns(monkeypatch):
+    """A human-made group outranks the rules: its members are not stolen, the set is skipped."""
+    from fooddb import groups, ingest
+
+    ingest.run("t", "r1", [rec(id=f"off:{i}", name=f"p{i}") for i in ("a", "b", "c")])
+    pids = _product_ids("off:a", "off:b", "off:c")
+    live = groups.create([pids["off:a"], pids["off:b"]], "llm")
+    monkeypatch.setattr(groups, "candidate_sets", lambda *a, **k: [[pids["off:a"], pids["off:b"], pids["off:c"]]])
+    monkeypatch.setattr(groups, "_ordered_catalogue", lambda: iter([]))
+    monkeypatch.setattr(groups, "_forbidden_products", lambda: {})
+    stats = groups.sync()
+    assert stats["blocked_live"] == 1 and stats["new"] == 1
+    assert group_ids()[pids["off:a"]] == live

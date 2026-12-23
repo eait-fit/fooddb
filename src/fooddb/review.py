@@ -6,8 +6,8 @@ from typing import Literal
 
 from sqlalchemy import Connection, func, select, text, update
 
-from fooddb import checks, resolve
-from fooddb.db import engine, merge_log, observation
+from fooddb import checks, groups, resolve
+from fooddb.db import engine, merge_log, observation, product, product_group
 from fooddb.fetchers import off
 
 STATUS = {"accept": "accepted", "reject": "rejected"}
@@ -189,4 +189,16 @@ def split(product_id: int, food_ids: list[str], by: str, note: str | None = None
         """), {"moved": ids, "kept": sorted(records - set(ids)), "by": by, "note": note})
         conn.execute(merge_log.insert().values(kind="split", from_product=product_id, into_product=target,
                                                food_ids=ids, by=by, note=note))
+        # A split-out product cannot stay grouped with the product it left (#202): the moved and
+        # kept records are a cannot-link pair now. The group it stood in is undone as a whole —
+        # its member list always stays the set it was made with.
+        gid = conn.execute(text("select group_id from product where id = :t"), {"t": target}).scalar()
+        if gid is not None:
+            grow = conn.execute(text("select members from product_group where id = :g and status = 'accepted' "
+                                     "for update"), {"g": gid}).first()
+            if grow is not None:
+                groups._apply(conn, gid, sorted(grow.members), "ungroup", by, "a member split out")
+                conn.execute(update(product_group).where(product_group.c.id == gid)
+                             .values(status="undone", decided_by=by, decided_at=func.now(),
+                                     note="a member split out of this product"))
     return {"product_id": product_id, "split_into": target, "records": ids, "restored": restored}

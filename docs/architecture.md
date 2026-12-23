@@ -1025,6 +1025,7 @@ While it runs, the worker runs no other task.
 ```mermaid
 erDiagram
     product |o--o{ product : "merged_into"
+    product_group |o--o{ product : "group_id"
     product ||--o{ food : "product_id"
     food ||--o{ observation : "food_id"
     snapshot ||--o{ snapshot_value : "the current one"
@@ -1038,7 +1039,17 @@ erDiagram
     product {
         bigint id PK
         bigint merged_into FK "null means canonical, btree index"
+        bigint group_id FK "one product_group, or null"
+    }
+    product_group {
+        bigint id PK
+        text method "rules, llm or admin"
+        text status "accepted, pending, refused or undone"
+        bigint_array members "the product ids the group was made with"
         timestamptz created_at
+        text decided_by
+        timestamptz decided_at
+        text note
     }
     food {
         text id PK "source:code"
@@ -1114,7 +1125,7 @@ erDiagram
     merge_log {
         bigint id PK
         timestamptz at "one value per match run"
-        text kind "merge or split"
+        text kind "merge, split, group or ungroup"
         bigint from_product FK
         bigint into_product FK
         text_array food_ids "records that moved, GIN index"
@@ -1196,7 +1207,7 @@ erDiagram
     }
 ```
 
-Twenty-four Alembic migrations make this schema:
+Twenty-seven Alembic migrations make this schema:
 
 - `0001` enables `pg_trgm` and creates `food`, `observation` and `fetch_run`
   (`alembic/versions/0001_initial_schema.py:16`). Its `food_value` view was the first resolver.
@@ -1237,6 +1248,11 @@ Twenty-four Alembic migrations make this schema:
 - `0024` adds `fetch_run.code`, the fetcher's own code version (`alembic/versions/0024_fetch_run_code.py`).
   Runs from before it have `code` null, which equals no declared code in `already_done`, so a
   fetcher re-ingests its source once when it adopts a code — this deploy versioned the eight tables.
+- `0025` indexes the stemmed name vector `f_name_stems` (`alembic/versions/0025_name_stem_indexes.py`).
+- `0026` adds `key_request` and the account-scoped `rate_limit` day bucket for self-host keys
+  (`alembic/versions/0026_selfhost_keys.py`).
+- `0027` adds `product_group`, `product.group_id` and the `group`/`ungroup` `merge_log` kinds
+  (`alembic/versions/0027_product_groups.py`). Downgrading deletes the `group`/`ungroup` log rows.
 
 `observation` has no unique key. The comparison in `_observations` makes a re-run idempotent.
 The index `observation_latest_idx` serves the "newest per record and nutrient" queries.

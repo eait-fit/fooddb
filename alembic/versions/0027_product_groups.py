@@ -41,6 +41,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("delete from merge_log where kind in ('group', 'ungroup')")
     op.drop_constraint("merge_log_kind", "merge_log")
     op.create_check_constraint("merge_log_kind", "merge_log", "kind in ('merge','split')")
     op.drop_index("product_group_id_idx", "product")
