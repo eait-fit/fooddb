@@ -35,3 +35,9 @@ FR xlsx DOI 10.57745/RPWYZD, ENG twin exists, datafile ids known, ~3,341 foods.
   GO 18:21: "one job stoppable/resumable/undone + a nightly run when nutrients change").
 - Full suite still owed at head — HOLD (no tests on kir until ~19:00Z), then run.
 - Full suite at head: 425 passed in 321s. Heads: -1 <same>, -2 ce85e6f, -3 2e7e4f5, -4 233e1c6.
+
+## 19:30Z — FOODDB__BACKEND__GROUPS switch added (coordinator ACK)
+- One env, off by default: match queues no group task, no 02:00 nightly is
+  registered, a queued task re-checks at run time. Dry sync still counts.
+- On dv-202-2 (f440780) + env.example/compose passthrough + 2 switch tests;
+  merged forward. Suite 426/426 at head e145b17.
