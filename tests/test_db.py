@@ -1227,6 +1227,7 @@ def test_first_boot_serves_off_values_without_a_manual_snapshot(monkeypatch):
 
     q = OneOffQueue()
     monkeypatch.setattr(jobs, "queue", lambda: q)
+    monkeypatch.setenv("FOODDB__BACKEND__GROUPS", "true")  # group_products follows match only while the switch is on
     monkeypatch.setattr(fdc, "fetch", lambda dataset, force=False: ingest.run(
         f"fdc-{dataset}", "r1", [rec(id=f"fdc:{dataset}")]))
     for name, table in jobs.TABLES.items():

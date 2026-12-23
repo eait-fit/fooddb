@@ -259,7 +259,9 @@ def test_sync_end_to_end(tmp_path, monkeypatch):
 
 
 def test_the_nightly_schedule_rechecks_groups(monkeypatch):
-    """#202: the worker keeps groups right when nutrients change between matches."""
+    """#202: the worker keeps groups right when nutrients change between matches — but only
+    after the switch: off by default, a deploy alone writes nothing."""
+    monkeypatch.setenv("FOODDB__BACKEND__GROUPS", "true")
     from pq import Priority
 
     from fooddb import jobs
@@ -273,4 +275,24 @@ def test_the_nightly_schedule_rechecks_groups(monkeypatch):
     monkeypatch.setattr(jobs, "queue", lambda: q)
     jobs.schedule()
     assert q.scheduled["group_products"] == {"cron": "0 2 * * *", "priority": Priority.BATCH}
+    monkeypatch.delenv("FOODDB__BACKEND__GROUPS")
+    q2 = Recording()
+    monkeypatch.setattr(jobs, "queue", lambda: q2)
+    jobs.schedule()
+    assert "group_products" not in q2.scheduled
 
+
+
+def test_match_queues_no_group_write_while_the_switch_is_off(monkeypatch):
+    """#202: the first write rides on match_products — off by default, queued once the switch is on."""
+    from fooddb import jobs, match
+    from tests.test_db import OneOffQueue
+
+    q = OneOffQueue()
+    monkeypatch.setattr(jobs, "queue", lambda: q)
+    monkeypatch.setattr(match, "run", lambda: 0)
+    jobs.match_products()
+    assert q.tasks == {}
+    monkeypatch.setenv("FOODDB__BACKEND__GROUPS", "true")
+    jobs.match_products()
+    assert "group-products" in q.tasks
