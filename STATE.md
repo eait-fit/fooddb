@@ -49,3 +49,11 @@ FR xlsx DOI 10.57745/RPWYZD, ENG twin exists, datafile ids known, ~3,341 foods.
 - 3a70014 on dv-202-2: sync ungroups stale before create + blocked_live skip.
 - Merged to -3 fb1ea93 / -4 f477907; suite 432/432 at head. READY to o-rv203
   + coordinator (msg.sent both).
+
+## 20:45Z — o-rv203 round-2 findings fixed (reader retired)
+- 80aaa9f on dv-202-1: match.run undoes groups spanning cannot_link pairs in
+  the merge txn; groups._undo shared with review.split. _require_free locks
+  all member rows then reads status in a 2nd statement (stale join cols).
+- 2 new tests; suite 434/434 at tip. Heads: -1 80aaa9f, -2 72411f5,
+  -3 27ed82d, -4 8565523. READY → coordinator (o-rv203 retired mid-review;
+  coordinator starts a new reader).
