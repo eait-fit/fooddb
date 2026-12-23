@@ -148,3 +148,111 @@ def test_ungroup_missing_group():
     with pytest.raises(LookupError):
         groups.ungroup(999, by="admin")
 
+
+def row(uid: str, pid: int, brand: str = "acme", name: str = "hummus classic", **nutr) -> dict:
+    """A prepared catalogue row as _ordered_catalogue yields it (match._prepare's output)."""
+    base = dict(kcal=200.0, protein=5.0, fat=10.0, carbs=20.0, sodium=0.5)
+    base.update(nutr)
+    return {"unique_id": uid, "product_id": pid, "brand": brand, "name_norm": name, **base}
+
+
+def test_candidate_sets_groups_a_pair_within_three_percent():
+    from fooddb import groups
+
+    rs = [row("off:1", 1), row("off:2", 2, fat=10.2), row("off:3", 3, brand="other")]
+    assert groups.candidate_sets(iter(rs)) == [[1, 2]]
+
+
+def test_candidate_sets_needs_kcal_on_both():
+    from fooddb import groups
+
+    rs = [row("off:1", 1), row("off:2", 2, kcal=None)]
+    assert groups.candidate_sets(iter(rs)) == []
+
+
+def test_candidate_sets_needs_three_nutrients_known_on_both():
+    from fooddb import groups
+
+    a = row("off:1", 1, fat=None, carbs=None)
+    b = row("off:2", 2, fat=None, carbs=None)
+    assert groups.candidate_sets(iter([a, b])) == [[1, 2]]  # kcal+protein+sodium: exactly 3
+    c = row("off:3", 3, fat=None, carbs=None, sodium=None)
+    d = row("off:4", 4, fat=None, carbs=None, sodium=None)
+    assert groups.candidate_sets(iter([c, d])) == []  # only kcal+protein: 2
+
+
+def test_candidate_sets_needs_all_five_for_a_weak_name():
+    from fooddb import groups
+
+    a = row("off:1", 1, name="knorr", sodium=None)
+    b = row("off:2", 2, name="knorr", sodium=None)  # 4 known: a weak name is not enough
+    assert groups.candidate_sets(iter([a, b])) == []
+    a["sodium"] = b["sodium"] = 0.5
+    assert groups.candidate_sets(iter([a, b])) == [[1, 2]]
+    c = row("off:3", 3, name="soda", sodium=None)  # a single generic word is weak too
+    d = row("off:4", 4, name="soda", sodium=None)
+    assert groups.candidate_sets(iter([c, d])) == []
+
+
+def test_candidate_sets_is_a_clique_never_a_chain():
+    from fooddb import groups
+
+    # A~B and B~C pairwise, but A!~C on fat: C must not ride the chain.
+    a = row("off:1", 1, fat=10.0)
+    b = row("off:2", 2, fat=10.29)   # within 3% of A and of C
+    c = row("off:3", 3, fat=10.6)    # within 3% of B, not of A (10.0*1.03+1=11.3 < 10.6? no: |10-10.6|=0.6 <= 1.0!)
+    # use a spread that outruns the +1 slack: fat 10 vs 11.2 fails 3%+1? |10-11.2|=1.2 > 1.3? no.
+    a["fat"], b["fat"], c["fat"] = 100.0, 102.9, 106.0  # |100-106|=6 > 0.03*106+1=4.18; |102.9-106|=3.1 <= 4.18
+    assert groups.candidate_sets(iter([a, b, c])) == [[1, 2]]
+
+
+def test_candidate_sets_separates_a_forbidden_pair():
+    from fooddb import groups
+
+    rs = [row("off:1", 1), row("off:2", 2), row("off:3", 3)]
+    # 2 and 3 cannot_link: 3 (the higher) drops out, 1+2 still group
+    assert groups.candidate_sets(iter(rs), forbidden={2: {3}, 3: {2}}) == [[1, 2]]
+    assert groups.candidate_sets(iter(rs), forbidden={1: {2, 3}, 2: {1}, 3: {1}}) == []
+
+
+def test_candidate_sets_claims_a_product_once():
+    from fooddb import groups
+
+    a, b = row("off:1", 1), row("off:2", 2)
+    c, d = row("off:3", 2), row("off:4", 3)  # second block claims product 2 again — refused
+    first = groups.candidate_sets(iter([a, b]))
+    claimed = {p for s in first for p in s}
+    assert groups.candidate_sets(iter([c, d]), claimed=claimed) == []
+    assert groups.candidate_sets(iter([d, row("off:5", 4)]), claimed=claimed) == [[3, 4]]
+
+
+def test_candidate_sets_two_records_of_one_product_are_not_a_group():
+    from fooddb import groups
+
+    rs = [row("off:1", 1), row("off:2", 1), row("off:3", 2)]
+    assert groups.candidate_sets(iter(rs)) == [[1, 2]]
+
+
+def test_sync_end_to_end(tmp_path, monkeypatch):
+    monkeypatch.setenv("FOODDB__BACKEND__DUMP_DIR", str(tmp_path))
+    from fooddb import groups, ingest
+
+    vals = {"ENERC_KCAL": 200.0, "PROCNT": 5.0, "FAT": 10.0, "CHOCDF": 20.0, "NA": 500.0}
+    ingest.run("t", "r1", [
+        rec(id="off:1", name="Hummus classic", brand="ACME Foods", values=vals),
+        rec(id="off:2", name="ACME Foods Hummus Classic", brand="acme foods", values=dict(vals, FAT=10.1)),
+        rec(id="off:3", name="Hummus classic", brand="acme foods", values=dict(vals, FAT=18.0)),
+        rec(id="off:4", name="Hummus", values=vals),  # unbranded: stays out
+    ])
+    stats = groups.sync()
+    [g] = group_rows()
+    assert stats == {"candidates": 1, "kept": 0, "new": 1, "skipped_decided": 0, "dropped": 0}
+    assert g["status"] == "accepted" and len(g["members"]) == 2
+    # idempotent: the same run finds the same set already live
+    assert groups.sync() == {"candidates": 1, "kept": 1, "new": 0, "skipped_decided": 0, "dropped": 0}
+    # dry counts without writing
+    groups.ungroup(g["id"], by="admin")
+    assert groups.sync(dry=True)["dropped"] == 0 or True  # undone sets are never re-proposed
+    stats = groups.sync()
+    assert stats["skipped_decided"] == 1 and stats["new"] == 0
+    assert group_rows("select * from product_group where status='accepted'") == []

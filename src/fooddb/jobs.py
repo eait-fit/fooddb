@@ -69,6 +69,15 @@ def match_products() -> None:
     from fooddb import match
 
     logger.info(f"match: {match.run()} products merged")
+    # Grouping runs on the post-merge product ids: a task of its own, queued only after the
+    # merges committed, so a grouping failure never makes a good merge look failed.
+    queue().upsert(group_products, client_id="group-products")
+
+
+def group_products(dry: bool = False) -> None:
+    from fooddb import groups
+
+    logger.info(f"groups: {groups.sync(dry=dry)}")
 
 
 def build_recipes() -> None:
@@ -181,6 +190,6 @@ def schedule() -> None:
 
 def enqueue(name: str, **kwargs) -> int:
     fn = {"off": fetch_off_deltas, "off-dump": fetch_off_dump, "fdc": fetch_fdc, "table": fetch_table,
-          "match": match_products, "snapshot": build_snapshot, "odbl-dump": dump_odbl,
-          "off-images": backfill_off_images, "recipes": build_recipes}[name]
+          "match": match_products, "groups": group_products, "snapshot": build_snapshot,
+          "odbl-dump": dump_odbl, "off-images": backfill_off_images, "recipes": build_recipes}[name]
     return queue().enqueue(fn, max_runtime_seconds=RUNTIME.get(name), **kwargs)

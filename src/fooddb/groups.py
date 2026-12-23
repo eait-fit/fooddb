@@ -11,9 +11,148 @@ group — every member's `group_id` clears and the log records the leaving.
 members of one group, and `create` refuses such a set outright.
 """
 
-from sqlalchemy import func, text, update
+from collections.abc import Iterator
+from pathlib import Path
+
+from sqlalchemy import func, select, text, update
 
 from fooddb.db import engine, merge_log, product, product_group
+
+NUTRIENTS = ("kcal", "protein", "fat", "carbs", "sodium")
+
+# The rule (#202): same brand and same name words is a candidate block; a group inside it must be
+# a CLIQUE — every member within 3% (+1 absolute, match._near's slack) of every other on each
+# nutrient known on both. kcal must be known on both. At least 3 of the 5 nutrients must be known
+# on both — a weak name (only the brand's words, e.g. "Knorr" vs "Knorr", or a single word) needs
+# all 5, because the name itself carried no information. No chains; unbranded records stay out.
+
+
+def _near(a: float, b: float) -> bool:
+    return abs(a - b) <= 0.03 * max(a, b) + 1
+
+
+def _pair_ok(a: dict, b: dict, need: int) -> bool:
+    if a["kcal"] is None or b["kcal"] is None:
+        return False
+    known = [c for c in NUTRIENTS if a[c] is not None and b[c] is not None]
+    return len(known) >= need and all(_near(a[c], b[c]) for c in known)
+
+
+def _block_cliques(members: list[dict], weak: bool) -> list[list[dict]]:
+    """Greedy clique partition of one (brand, name) block: each record joins the first clique it
+    is pairwise-compatible with in full, else starts a new one. Deterministic in unique_id order."""
+    need = 5 if weak else 3
+    cliques: list[list[dict]] = []
+    for m in members:
+        for c in cliques:
+            if all(_pair_ok(m, o, need) for o in c):
+                c.append(m)
+                break
+        else:
+            cliques.append([m])
+    return cliques
+
+
+def candidate_sets(records: Iterator[dict], claimed: set[int] | None = None,
+                   forbidden: dict[int, set[int]] | None = None) -> list[list[int]]:
+    """Prepared records (match._prepare's output) ordered by (brand, name_norm) -> member
+    product-id sets, one per group. A product already `claimed` (by an earlier block) is passed
+    over; a `forbidden` product pair is separated by dropping the higher id."""
+    claimed = claimed if claimed is not None else set()
+    forbidden = forbidden or {}
+    out: list[list[int]] = []
+    block: list[dict] = []
+    key: tuple[str, str] | None = None
+
+    def flush() -> None:
+        if key is None or len(block) < 2:
+            return
+        brand, name_norm = key
+        weak = set(name_norm.split()) <= set(brand.split()) or len(name_norm.split()) <= 1
+        for clique in _block_cliques(sorted(block, key=lambda m: m["unique_id"]), weak):
+            if len(clique) < 2:
+                continue
+            pids = sorted({m["product_id"] for m in clique} - claimed)
+            inset = set(pids)
+            dropped = {q for p in pids for q in forbidden.get(p, set()) & inset if p < q}
+            pids = [p for p in pids if p not in dropped]
+            if len(pids) < 2:
+                continue
+            claimed.update(pids)
+            out.append(pids)
+
+    for r in records:
+        if r["brand"] and r["name_norm"]:
+            k = (r["brand"], r["name_norm"])
+            if k != key:
+                flush()
+                key, block = k, []
+            block.append(r)
+    flush()
+    return out
+
+
+def _ordered_catalogue() -> Iterator[dict]:
+    """The catalogue ordered by (brand, name_norm), streamed out of a file-backed DuckDB the same
+    way match materialises it: the ordered scan never coexists as Python objects."""
+    import duckdb
+
+    from fooddb import match
+
+    cols = ("unique_id", "product_id", "brand", "name_norm") + NUTRIENTS
+    with match._workdir() as workdir:
+        con = duckdb.connect(str(Path(workdir) / "groups.duckdb"))
+        con.execute(f"set memory_limit = '{match.MEMORY_LIMIT}'")
+        con.execute(f"set temp_directory = '{Path(workdir) / 'spill'}'")
+        con.register("_stream", match._record_reader())
+        con.execute("create table catalogue as select * from _stream")
+        cur = con.execute(f"""select {', '.join(cols)} from catalogue
+                              where brand is not null and name_norm <> ''
+                              order by brand, name_norm""")
+        while batch := cur.fetchmany(match.LOAD_BATCH):
+            for row in batch:
+                yield dict(zip(cols, row, strict=True))
+
+
+def _forbidden_products() -> dict[int, set[int]]:
+    """Product pairs a cannot_link food pair sits between — the constraint at group level."""
+    with engine().connect() as conn:
+        rows = conn.execute(text("""
+            select distinct a.product_id, b.product_id
+            from cannot_link c
+            join food a on a.id = c.food_a
+            join food b on b.id = c.food_b
+            where a.product_id <> b.product_id
+        """)).all()
+    out: dict[int, set[int]] = {}
+    for a, b in rows:
+        out.setdefault(a, set()).add(b)
+        out.setdefault(b, set()).add(a)
+    return out
+
+
+def sync(*, dry: bool = False, by: str = "match") -> dict:
+    """Recompute the 'rules' groups and bring the live set to them: create the new, ungroup the
+    gone, leave the unchanged. A member set a human refused or undid (the same method) is never
+    proposed again. `dry` counts without writing — the production dry run."""
+    wanted = {tuple(m) for m in candidate_sets(_ordered_catalogue(), forbidden=_forbidden_products())}
+    with engine().connect() as conn:
+        existing = {tuple(sorted(r.members)): (r.id, r.status) for r in conn.execute(
+            select(product_group.c.id, product_group.c.status, product_group.c.members)
+            .where(product_group.c.method == "rules"))}
+    keep = {m for m, (_, st) in existing.items() if st == "accepted"} & wanted
+    new = sorted(m for m in wanted if m not in existing)
+    skipped = sorted(m for m in wanted if m in existing and existing[m][1] != "accepted")
+    stale = sorted(gid for m, (gid, st) in existing.items() if st == "accepted" and m not in wanted)
+    stats = {"candidates": len(wanted), "kept": len(keep), "new": len(new),
+             "skipped_decided": len(skipped), "dropped": len(stale)}
+    if not dry:
+        for members in new:
+            create(list(members), "rules", by=by)
+        for gid in stale:
+            ungroup(gid, by=by, note="no longer holds")
+    return stats
+
 
 class CannotLink(ValueError):
     pass
