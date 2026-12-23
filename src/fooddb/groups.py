@@ -16,6 +16,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from sqlalchemy import func, select, text, update
+from sqlalchemy import func, text, update
 
 from fooddb import resolve
 from fooddb.db import engine, merge_log, product, product_group
@@ -163,8 +164,11 @@ def sync(*, dry: bool = False, by: str = "match") -> dict:
         for members in new:
             try:
                 create(list(members), "rules", by=by)
-            except AlreadyGrouped:
-                stats["blocked_live"] += 1  # an llm/admin group overlaps: humans outrank rules
+            except (AlreadyGrouped, CannotLink, ValueError):
+                # A merge mid-run can steal a member (AlreadyGrouped), land a cannot_link pair
+                # (CannotLink), or merge members into one product (ValueError): the set is stale
+                # and tonight's run proposes it fresh.
+                stats["blocked_live"] += 1
     return stats
 
 
