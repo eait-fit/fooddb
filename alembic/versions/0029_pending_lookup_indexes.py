@@ -10,13 +10,13 @@ index in order and stops at the page). `concurrently` keeps writes open while bu
 build scans the table heap twice, and on production-size data a `count(*)` scan of
 `observation` (6.1 GB, 26.8 M rows) measures ~3 s, so each build takes well under a minute.
 
-Revision ID: 0028
+Revision ID: 0029
 Revises: 0027
 """
 
 from alembic import op
 
-revision = "0028"
+revision = "0029"
 down_revision = "0027"
 
 _COLUMNS = ("source", "nutrient", "basis", "observed_at")
