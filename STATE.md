@@ -69,3 +69,10 @@ FR xlsx DOI 10.57745/RPWYZD, ENG twin exists, datafile ids known, ~3,341 foods.
 - Round-4 notes (GO 01MAJD3ME8PDV8APXKNCASQ7SS): sync catch widened on dv-202-2 (b9d93c2);
   admin _decide catch widened on dv-202-4 (ccdce76). Suite: 437/437 at tip.
 - Heads: -2 f8de038, -3 7925be4, -4 pending. READY for #204 sent to coordinator.
+
+## 22:00Z — #204 o-rv204 round 1 (8 findings) done
+- 'reverted' status for job undos (migration 0028); human refused/undone blocks >=2-member
+  overlap in sync candidates AND create/decide (rules only). Live llm/admin members claimed.
+- ungroup/decide: product locks in id order, then group row, status re-read; sync counts
+  raced NotAccepted. Groups workdir own prefix fooddb-groups-*. Partial idx decided members.
+- Suite 443/443. Heads: -2 52cc417, -3 94d130d, -4 2c5c6b5. READY → coordinator (queued).
