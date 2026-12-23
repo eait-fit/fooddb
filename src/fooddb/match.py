@@ -296,6 +296,25 @@ def run(threshold: float = THRESHOLD) -> int:
                 conn.execute(merge_log.insert().values(kind="merge", from_product=pid, into_product=survivor,
                                                        food_ids=sorted(moved), probability=prob, threshold=threshold))
                 merged += 1
+        if merged:
+            # A merge can carry a cannot_link record into a product that sits in a live group:
+            # the group then spans a pair a reviewer separated, so it is undone (#203).
+            from fooddb import groups
+
+            bad = conn.execute(text("""
+                select distinct g.id, g.members
+                from product_group g
+                join product pa on pa.group_id = g.id
+                join product pb on pb.group_id = g.id and pb.id <> pa.id
+                join food fa on fa.product_id = pa.id
+                join food fb on fb.product_id = pb.id
+                join cannot_link cl on (cl.food_a = fa.id and cl.food_b = fb.id)
+                                    or (cl.food_a = fb.id and cl.food_b = fa.id)
+                where g.status = 'accepted'
+            """)).all()
+            for row in bad:
+                groups._undo(conn, row.id, sorted(row.members), "match",
+                             "a merge brought a cannot_link pair inside")
     return merged
 
 
