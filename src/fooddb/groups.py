@@ -65,10 +65,13 @@ def _block_cliques(members: list[dict], weak: bool) -> list[list[dict]]:
 
 
 def candidate_sets(records: Iterator[dict], claimed: set[int] | None = None,
-                   forbidden: dict[int, set[int]] | None = None) -> list[list[int]]:
+                   forbidden: dict[int, set[int]] | None = None,
+                   dropped: list[tuple[int, int]] | None = None) -> list[list[int]]:
     """Prepared records (match._prepare's output) ordered by (brand, name_norm) -> member
     product-id sets, one per group. A product already `claimed` (by an earlier block) is passed
-    over; a `forbidden` product pair is separated by dropping the higher id."""
+    over. A `forbidden` product pair keeps only the first id in order — kept ids are what a
+    later id must not conflict with, so a member whose own blocker was dropped still groups
+    (o-rv204 r3#1). `dropped`, when given, collects (kept id, dropped id) per refusal."""
     claimed = claimed if claimed is not None else set()
     forbidden = forbidden or {}
     out: list[list[int]] = []
@@ -83,14 +86,17 @@ def candidate_sets(records: Iterator[dict], claimed: set[int] | None = None,
         for clique in _block_cliques(sorted(block, key=lambda m: m["unique_id"]), weak):
             if len(clique) < 2:
                 continue
-            pids = sorted({m["product_id"] for m in clique} - claimed)
-            inset = set(pids)
-            dropped = {q for p in pids for q in forbidden.get(p, set()) & inset if p < q}
-            pids = [p for p in pids if p not in dropped]
-            if len(pids) < 2:
+            kept: list[int] = []
+            for p in sorted({m["product_id"] for m in clique} - claimed):
+                conflict = next((q for q in kept if q in forbidden.get(p, ())), None)
+                if conflict is None:
+                    kept.append(p)
+                elif dropped is not None:
+                    dropped.append((conflict, p))
+            if len(kept) < 2:
                 continue
-            claimed.update(pids)
-            out.append(pids)
+            claimed.update(kept)
+            out.append(kept)
 
     for r in records:
         if r["brand"] and r["name_norm"]:
@@ -161,8 +167,19 @@ def _decided_sets(conn) -> list[set[int]]:
     hold two of their members (o-rv204#2). Stored ids resolve through merges, so a member
     merged into another product still counts (o-rv204 r2#3). The job's own undo writes
     'reverted', not 'undone', so a set the rule moved on from stays proposable (o-rv204#1)."""
-    return [set(resolve.canonical(list(r.members), conn)) for r in conn.execute(
-        text("select members from product_group where status in ('refused','undone')"))]
+    return [m for _, m in _closed_sets(conn, ("refused", "undone"))]
+
+
+def _closed_sets(conn, statuses: tuple[str, ...]) -> list[tuple[int, set[int]]]:
+    """(group id, resolved member set) for closed rows of the given statuses. Stored ids
+    resolve in ONE canonical query — one per set would cost a query per set on every create
+    (o-rv204 r3#3)."""
+    rows = conn.execute(text("select id, members from product_group "
+                             "where status = any(cast(:s as text[]))"), {"s": list(statuses)}).all()
+    if not rows:
+        return []
+    canon = resolve.canonical_map(sorted({p for r in rows for p in r.members}), conn)
+    return [(r.id, {canon.get(p, p) for p in r.members}) for r in rows]
 
 
 def _claimed(conn) -> set[int]:
@@ -193,15 +210,20 @@ def sync(*, dry: bool = False, by: str = "match") -> dict:
     for d in decided:
         for x in d:
             forbidden.setdefault(x, set()).update(d - {x})
+    drops: list[tuple[int, int]] = []
     wanted = {tuple(m) for m in candidate_sets(_ordered_catalogue(), claimed=set(claimed),
-                                             forbidden=forbidden)}
+                                             forbidden=forbidden, dropped=drops)}
     keep = {m for m, (_, st) in existing.items() if st == "accepted"} & wanted
     skipped = sorted(m for m in wanted - keep if m in existing)
     new = sorted(wanted - keep - set(skipped))
     stale = sorted(gid for m, (gid, st) in existing.items()
                    if st == "accepted" and m not in wanted)
+    # Members a closed set kept out, so the dry run shows what human decisions hold back;
+    # skipped_decided is only a pending rules set seen again.
+    blocked = sum(1 for q, p in drops if any(q in d and p in d for d in decided))
     stats = {"candidates": len(wanted), "kept": len(keep), "new": len(new) if dry else 0,
-             "skipped_decided": len(skipped), "dropped": len(stale), "blocked_live": 0}
+             "skipped_decided": len(skipped), "blocked_decided": blocked,
+             "dropped": len(stale), "blocked_live": 0}
     if not dry:
         # A member can move between a stale set and a new one: the old group goes first, or the
         # create would refuse a product still inside a live group (o-rv203#1).
@@ -308,18 +330,22 @@ def create(member_ids: list[int], method: str, *, status: str = "accepted",
     'pending' only records the proposal — `decide` applies or refuses it."""
     with engine().begin() as conn:
         # Locks before every check (o-rv203): a merge mid-transaction must not slip a
-        # merged-away member or a cannot_link pair past a stale read. The named ids lock
-        # first; _require_free locks the resolved members, survivors included.
+        # merged-away member or a cannot_link pair past a stale read. Named and resolved ids
+        # lock in ONE id-ordered statement — a survivor can be a lower id than every named
+        # member, and taking it in a second statement inverts the order every writer keeps
+        # (o-rv204 r3#2). Members re-resolve under the locks.
+        named = sorted(set(member_ids))
+        resolved = set(resolve.canonical(named, conn))
         conn.execute(text("select id from product where id = any(cast(:m as bigint[])) "
-                          "order by id for update"), {"m": list(set(member_ids))})
-        members = sorted(set(resolve.canonical(list(set(member_ids)), conn)))
+                          "order by id for update"), {"m": sorted(set(named) | resolved)})
+        members = sorted(set(resolve.canonical(named, conn)))
         if len(members) < 2:
             raise ValueError("a group needs at least two products")
         if status == "accepted":
             _require_free(conn, members)
-        for r in conn.execute(text("select id, members from product_group where status = 'refused'")):
-            if set(resolve.canonical(list(r.members), conn)) == set(members):
-                raise RefusedSet(f"the same member set was refused as group {r.id}")
+        for gid, decided in _closed_sets(conn, ("refused",)):
+            if decided == set(members):
+                raise RefusedSet(f"the same member set was refused as group {gid}")
         if method == "rules":
             overlap = _decided_overlap(conn, members)
             if overlap:

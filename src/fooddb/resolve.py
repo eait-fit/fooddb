@@ -161,11 +161,12 @@ def layers_for(include: str | None) -> list[str]:
     return ["core", "off"] if include == "off" else ["core"]
 
 
-def canonical(pids: list[int], conn: Connection) -> list[int]:
-    """Follow merges: a product matching merged away answers as the one it was merged into."""
+def canonical_map(pids: list[int], conn: Connection) -> dict[int, int]:
+    """The start -> surviving-id mapping `canonical` builds, in one recursive query — for
+    callers that resolve several member sets at once."""
     if not pids:
-        return []
-    rows = dict(conn.execute(text("""
+        return {}
+    return dict(conn.execute(text("""
         with recursive chain(start, id, merged_into) as (
             select id, id, merged_into from product where id = any(:pids)
             union all
@@ -173,6 +174,11 @@ def canonical(pids: list[int], conn: Connection) -> list[int]:
         )
         select start, id from chain where merged_into is null
     """), {"pids": pids}).all())
+
+
+def canonical(pids: list[int], conn: Connection) -> list[int]:
+    """Follow merges: a product matching merged away answers as the one it was merged into."""
+    rows = canonical_map(pids, conn)
     return list(dict.fromkeys(rows[p] for p in pids if p in rows))
 
 
