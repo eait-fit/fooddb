@@ -149,10 +149,14 @@ def test_a_list_page_runs_a_fixed_number_of_queries():
 
 def test_the_pending_value_lookups_and_the_default_sort_have_partial_indexes():
     """The pending list's dropdown lookups and default sort read covering `status = 'pending'` indexes:
-    the table holds every observation ever made, so an unpredicated index would read 50x the rows."""
-    names = {r["indexname"] for r in rows("select indexname from pg_indexes where tablename = 'observation'")}
+    the table holds every observation ever made, so an unpredicated index would read 50x the rows.
+    The check is `indisvalid` — a cancelled `create index concurrently` leaves the name behind
+    with the index unusable."""
+    valid = {r["indexname"] for r in rows("""select c.relname indexname from pg_index i
+        join pg_class c on c.oid = i.indexrelid join pg_class t on t.oid = i.indrelid
+        where t.relname = 'observation' and i.indisvalid""")}
     for col in ("source", "nutrient", "basis", "observed_at"):
-        assert f"observation_pending_{col}_idx" in names, col
+        assert f"observation_pending_{col}_idx" in valid, col
 
 
 def test_accounts_and_purchases_show_formatted_numbers_and_filter():
