@@ -226,3 +226,50 @@ def test_a_refused_member_set_cannot_be_created_again():
     with pytest.raises(groups.RefusedSet):
         groups.create([pb, pa], "llm", status="pending")
     groups.create([pa, pb, *make("c")], "rules")  # a different set is a different proposal
+
+
+def test_a_merge_undoes_a_group_spanning_a_cannot_link_pair(monkeypatch):
+    """o-rv203 r2#1: a merge carrying a cannot_link record into a member undoes the live group."""
+    from fooddb import groups, match
+
+    pa, pb, px = make("a", "b", "x")
+    groups.create([pa, pb], "rules")
+    forbid("off:b", "off:x")
+    monkeypatch.setattr(match, "_record_reader", lambda: None)
+    monkeypatch.setattr(match, "links", lambda records, threshold: [("off:x", "off:a", 0.99)])
+    assert match.run() == 1
+    # x's records moved into a's product: the group now spans the (b, x) pair a reviewer split
+    assert group_rows("select status from product_group") == [{"status": "undone"}]
+    assert group_ids() == {pa: None, pb: None, px: None}
+    assert [r["kind"] for r in log()].count("ungroup") == 2
+
+
+def test_create_locks_member_products_against_a_second_create():
+    """o-rv203 r2#2: _require_free locks every member row — a free product cannot be stolen by
+    a create that started before another assigned it."""
+    import threading
+
+    from fooddb import groups
+
+    pa, pb, pc, pd = make("a", "b", "c", "d")
+    g2 = groups.create([pc, pd], "rules")
+    other = engine().connect()
+    tx = other.begin()
+    other.execute(text("select id from product where id = :p for update"), {"p": pb})
+    other.execute(text("update product set group_id = :g where id = :p"), {"g": g2, "p": pb})
+    out: list = []
+
+    def attempt():
+        try:
+            out.append(groups.create([pa, pb], "rules"))
+        except Exception as e:
+            out.append(e)
+
+    t = threading.Thread(target=attempt, daemon=True)
+    t.start()
+    t.join(timeout=3)
+    assert not out  # waits on the row lock, even though pb looked free when the call began
+    tx.commit()
+    t.join(timeout=10)
+    other.close()
+    assert isinstance(out[0], groups.AlreadyGrouped)
