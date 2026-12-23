@@ -3,6 +3,13 @@
 session = "eait"
 base = "origin/main"
 brief = "brief.md"
+# The fleet's worktree retire goes through the same retire `./dev clean` plans, so a tree
+# retires one way whether the fleet or a person asks (eait-fit/fooddb#208).
+retire = "scripts/retire.sh"
+
+# `./dev clean --yes` under disk pressure: merged worktrees, orphan databases and caches.
+[sweep]
+clean = ["./dev", "clean", "--yes"]
 
 [profiles.devin]
 kind = "devin"

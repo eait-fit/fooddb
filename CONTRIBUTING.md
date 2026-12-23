@@ -27,6 +27,7 @@ Needs Docker and [uv](https://docs.astral.sh/uv/). `./dev install` installs what
 ./dev status         # this worktree;  ./dev ls  for every worktree
 ./dev test           # unit tests + the database suite against this worktree's __test database
 ./dev down
+./dev clean          # dry run: finished worktrees, their databases and caches; `--yes` removes
 ```
 
 `./dev` with no arguments lists every command. Each git worktree gets its own slot: the API port
