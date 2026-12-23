@@ -89,9 +89,16 @@ def create(member_ids: list[int], method: str, *, status: str = "accepted",
     """Make a group of products. 'accepted' (the default) applies membership at once;
     'pending' only records the proposal — `decide` applies or refuses it."""
     with engine().begin() as conn:
+        # Locks before every check (o-rv203): a merge mid-transaction must not slip a
+        # merged-away member or a cannot_link pair past a stale read. The named ids lock
+        # first; _require_free locks the resolved members, survivors included.
+        conn.execute(text("select id from product where id = any(cast(:m as bigint[])) "
+                          "order by id for update"), {"m": list(set(member_ids))})
         members = sorted(set(resolve.canonical(list(set(member_ids)), conn)))
         if len(members) < 2:
             raise ValueError("a group needs at least two products")
+        if status == "accepted":
+            _require_free(conn, members)
         decided = conn.execute(text("select id from product_group where members = cast(:m as bigint[]) and status = 'refused'"),
                                {"m": members}).scalar()
         if decided is not None:
@@ -99,8 +106,6 @@ def create(member_ids: list[int], method: str, *, status: str = "accepted",
         conflicts = _forbidden(conn, members)
         if conflicts:
             raise CannotLink(f"cannot_link pairs between members: {conflicts}")
-        if status == "accepted":
-            _require_free(conn, members)
         gid = conn.execute(product_group.insert().values(
             method=method, status=status, members=members, note=note,
             decided_by=by if status != "pending" else None,
@@ -123,15 +128,20 @@ def decide(group_id: int, verdict: str, by: str, note: str | None = None) -> dic
             raise LookupError(f"product_group {group_id} not found")
         if row.status != "pending":
             raise NotPending(f"product_group {group_id} is {row.status}, not pending")
-        members = sorted(set(resolve.canonical(list(row.members), conn)))
         if verdict == "accepted":
+            # Same order as create: member locks first, then resolution and every check.
+            conn.execute(text("select id from product where id = any(cast(:m as bigint[])) "
+                              "order by id for update"), {"m": list(row.members)})
+            members = sorted(set(resolve.canonical(list(row.members), conn)))
             if len(members) < 2:
                 raise ValueError("fewer than two products remain after resolving merges")
+            _require_free(conn, members)
             conflicts = _forbidden(conn, members)
             if conflicts:
                 raise CannotLink(f"cannot_link pairs between members: {conflicts}")
-            _require_free(conn, members)
             _apply(conn, group_id, members, "group", by, note)
+        else:
+            members = sorted(set(resolve.canonical(list(row.members), conn)))
         conn.execute(update(product_group).where(product_group.c.id == group_id)
                      .values(status=verdict, decided_by=by, decided_at=func.now(),
                              members=members,

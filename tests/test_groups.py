@@ -273,3 +273,37 @@ def test_create_locks_member_products_against_a_second_create():
     t.join(timeout=10)
     other.close()
     assert isinstance(out[0], groups.AlreadyGrouped)
+
+
+def test_decide_during_a_merge_sees_the_merged_member(monkeypatch):
+    """o-rv203 r3: an accept racing match.run waits on the member lock, then resolves b→a —
+    the pair it checked must be the pair it groups."""
+    import threading
+
+    from fooddb import groups
+
+    pa, pb = make("a", "b")
+    gid = groups.create([pa, pb], "rules", status="pending")
+    other = engine().connect()
+    tx = other.begin()
+    # the same writes match.run makes, mid-transaction: b's product row stays locked
+    other.execute(text("update food set product_id = :a where product_id = :b"), {"a": pa, "b": pb})
+    other.execute(text("update product set merged_into = :a where id = :b"), {"a": pa, "b": pb})
+    out: list = []
+
+    def attempt():
+        try:
+            out.append(groups.decide(gid, "accepted", by="admin"))
+        except Exception as e:
+            out.append(e)
+
+    t = threading.Thread(target=attempt, daemon=True)
+    t.start()
+    t.join(timeout=3)
+    assert not out  # waits on the member lock instead of checking stale rows
+    tx.commit()
+    t.join(timeout=10)
+    other.close()
+    assert isinstance(out[0], ValueError) and "two products" in str(out[0])
+    assert group_rows("select status from product_group") == [{"status": "pending"}]
+    assert group_ids() == {pa: None, pb: None}
