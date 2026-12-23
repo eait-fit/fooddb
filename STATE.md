@@ -57,3 +57,9 @@ FR xlsx DOI 10.57745/RPWYZD, ENG twin exists, datafile ids known, ~3,341 foods.
 - 2 new tests; suite 434/434 at tip. Heads: -1 80aaa9f, -2 72411f5,
   -3 27ed82d, -4 8565523. READY → coordinator (o-rv203 retired mid-review;
   coordinator starts a new reader).
+
+## 21:25Z — #203 round 3 (locks before checks) done
+- 82a39c0 on dv-202-1: named-id locks → resolve → _require_free → checks, in
+  create and decide-accept. New race test. #204-206 audited clean.
+- Suite 435/435 at tip. Heads: -1 82a39c0, -2 1be6158, -3 15bc045, -4 cbb1dc5.
+- READY → coordinator (msg.sent). New reader checks only this change.
