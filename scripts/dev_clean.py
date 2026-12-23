@@ -47,6 +47,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -111,6 +112,7 @@ class Facts:
     procs: list[str] | None       # rooted in the tree, not its own ./dev services; None = unreadable
     merged: str | None            # why it is merged, or None
     unpushed: int | None          # commits on no remote; None = unreadable
+    note: str | None = None       # a better KEEP reason than "unmerged" (open PR, untouched tree)
 
 
 def verdict(f: Facts) -> tuple[bool, str]:
@@ -128,7 +130,7 @@ def verdict(f: Facts) -> tuple[bool, str]:
     if f.unpushed > 0:
         return False, f"{f.unpushed} unpushed commit(s)"
     if f.merged is None:
-        return False, "unmerged"
+        return False, f.note or "unmerged"
     return True, f.merged
 
 
@@ -143,11 +145,18 @@ def dirty_count(path: Path) -> int | None:
     return 0 if t == "" else len(t.splitlines())
 
 
-def retire_blocker(path: Path, exists: bool, main: Path, cwd: Path) -> str | None:
+def retire_blocker(path: Path, exists: bool, main: Path, cwd: Path,
+                   all_paths: list[Path], claimed_dbs: set[str]) -> str | None:
     if path == main:
         return "it is the main worktree"
     if path == cwd or str(cwd).startswith(str(path) + "/"):
         return "you are standing in it"
+    # A worktree nested under an ignored dir of this one is invisible to `git status` — the
+    # parent's removal would take it and its uncommitted work with it.
+    nested = next((p for p in all_paths
+                   if p != path and str(p).startswith(str(path) + "/")), None)
+    if nested:
+        return f"it holds another worktree ({nested})"
     # A husk IS a refusal: git cannot remove a registration whose directory stands without
     # its `.git` file; deleting that directory is not a step this command runs.
     if exists and not (path / ".git").exists():
@@ -159,6 +168,11 @@ def retire_blocker(path: Path, exists: bool, main: Path, cwd: Path) -> str | Non
         return "its git status could not be read"
     if dirty > 0:
         return f"it has {dirty} uncommitted change{'' if dirty == 1 else 's'}"
+    # An env file copied from another tree names a foreign database; `db.sh` would drop THAT.
+    foreign = [d for d in db_names_of(path) if not is_slot_db(d) or d in claimed_dbs]
+    if foreign:
+        return (f"its .env.worktree names {foreign[0]}, a database another tree claims — "
+                "its env is wrong; fix it by hand")
     return None
 
 
@@ -273,15 +287,20 @@ def db_names_of(path: Path) -> list[str]:
     return [dev, dev_env.test_db_name_for(dev)] if dev else []
 
 
-def retire_plan(path: Path, here: Path, exists: bool) -> list[Step]:
-    """The same order `./dev retire` runs, built from what the target worktree HAS."""
+def retire_plan(path: Path, here: Path, exists: bool, claimed: set[str]) -> list[Step]:
+    """The same order `./dev retire` runs, built from what the target worktree HAS.
+    `claimed` holds database names other worktrees (and main) own: a name that fails
+    `is_slot_db` or is claimed is never a drop step."""
     if not exists:
         return [Step("clear the stale worktree entry",
                      ["git", "worktree", "remove", "--force", str(path)], here)]
     steps = []
     if (path / "dev").exists() and (path / ".dev").exists():
         steps.append(Step("stop the stack", [str(path / "dev"), "down"], path))
-    dbs = db_names_of(path)
+    # `db.sh drop` drops every name the env file holds, so one foreign name vetoes the
+    # whole step — filtering the list would still hand it the foreign name.
+    names = db_names_of(path)
+    dbs = names if names and all(is_slot_db(d) and d not in claimed for d in names) else []
     if dbs and (path / "scripts" / "db.sh").exists():
         steps.append(Step(f"drop the databases {' and '.join(dbs)}",
                           ["sh", "scripts/db.sh", "drop", "--yes"], path))
@@ -298,7 +317,10 @@ def retire_plan(path: Path, here: Path, exists: bool) -> list[Step]:
 def cwds() -> dict[int, str] | None:
     """Every process's working directory; None when lsof cannot answer (an EMPTY answer is
     the failure — this very process always has a cwd)."""
-    r = subprocess.run(["lsof", "-a", "-d", "cwd", "-Fpn"], capture_output=True, text=True)
+    # From /, not the default cwd: lsof lists itself, and a cwd inside the repo would read
+    # as a live process rooted in a tree — the very thing this scan is there to rule out.
+    r = subprocess.run(["lsof", "-a", "-d", "cwd", "-Fpn"], cwd="/",
+                       capture_output=True, text=True)
     out: dict[int, str] = {}
     pid = 0
     for line in r.stdout.splitlines():
@@ -318,14 +340,22 @@ def process_table() -> dict[int, tuple[int, str]]:
     return out
 
 
-def own_service_pids(path: Path, ps: dict[int, tuple[int, str]]) -> set[int]:
-    """The tree's live `./dev` services and everything under them: `./dev down` stops those."""
+def own_service_pids(path: Path, ps: dict[int, tuple[int, str]],
+                     dirs: dict[int, str] | None) -> set[int]:
+    """The tree's live `./dev` services and everything under them: `./dev down` stops those.
+    A pidfile is never trusted on its own — the pid must be alive, run the service needle,
+    AND be rooted in this tree, or a recycled pid excuses an agent's shell."""
     own = set()
-    for pidfile in (path / ".dev").glob("*.pid"):
-        try:
-            own.add(int(pidfile.read_text().strip()))
-        except (OSError, ValueError):
-            pass
+    if dirs is not None:
+        for pidfile in (path / ".dev").glob("*.pid"):
+            try:
+                pid = int(pidfile.read_text().strip())
+            except (OSError, ValueError):
+                continue
+            cwd = dirs.get(pid, "")
+            if SERVICE_NEEDLE.search(ps.get(pid, (0, ""))[1]) and \
+                    (cwd == str(path) or cwd.startswith(str(path) + "/")):
+                own.add(pid)
     grew = True
     while grew:
         grew = False
@@ -342,9 +372,10 @@ def slug_of(path: Path) -> str | None:
     return m[1] if m else None
 
 
-def pr_states(slug: str | None) -> dict[str, tuple[int, str, str]]:
-    """branch → (number, 'merged'|'closed', head sha). Merged wins over closed."""
-    out: dict[str, tuple[int, str, str]] = {}
+def pr_states(slug: str | None) -> dict[str, dict]:
+    """branch → {"open": number} and/or {"closed": (number, 'merged'|'closed', head sha)}.
+    An open PR always wins for keep-ness; a merged/closed PR only counts at THIS tip."""
+    out: dict[str, dict] = {}
     if not slug:
         return out
     text = sh(["gh", "pr", "list", "-R", slug, "--state", "all", "--limit", "1000",
@@ -354,25 +385,51 @@ def pr_states(slug: str | None) -> dict[str, tuple[int, str, str]]:
     except ValueError:
         return out
     for pr in rows:
-        if pr["state"] not in ("MERGED", "CLOSED"):
-            continue
-        if out.get(pr["headRefName"], (0, "", ""))[1] == "merged":
-            continue
-        out[pr["headRefName"]] = (pr["number"], pr["state"].lower(), pr["headRefOid"])
+        e = out.setdefault(pr["headRefName"], {})
+        if pr["state"] == "OPEN":
+            e.setdefault("open", pr["number"])
+        elif pr["state"] in ("MERGED", "CLOSED"):
+            if e.get("closed", (0, "", ""))[1] != "merged":
+                e["closed"] = (pr["number"], pr["state"].lower(), pr["headRefOid"])
     return out
 
 
-def merged_reason(path: Path, branch: str, prs: dict[str, tuple[int, str, str]]) -> str | None:
+FRESH_TREE_SECONDS = 72 * 3600
+
+
+def merged_reason(path: Path, branch: str, prs: dict[str, dict]) -> tuple[str | None, str | None]:
+    """(why-merged, keep-note). A PR proves merged only at THIS head; an open PR is a keep;
+    a tree with no commits of its own is kept while it is young — a spawn or a paused agent
+    looks exactly like one."""
     suffix = "" if branch in ("", "HEAD") else f" ({branch})"
-    pr = prs.get(branch)
-    if pr:
-        return f"PR #{pr[0]} {pr[1]}{suffix}"
+    head = (sh(["git", "-C", str(path), "rev-parse", "HEAD"]) or "").strip()
+    entry = prs.get(branch, {})
+    if entry.get("open"):
+        return None, f"its PR #{entry['open']} is still open"
+    pr = entry.get("closed")
+    if pr and pr[2] == head:
+        return f"PR #{pr[0]} {pr[1]}{suffix}", None
+    own = sh(["git", "-C", str(path), "rev-list", "--count", "origin/main..HEAD"])
+    if own is not None and int(own.strip()) == 0 and head:
+        # own==0 covers two trees: one whose side commits were merged, and one that was
+        # never used — its HEAD is a main-line commit. The second is kept while it is young:
+        # between spawn and the agent's first commit it is indistinguishable from finished.
+        fp = sh(["git", "-C", str(path), "rev-list", "--first-parent", "origin/main"])
+        if fp is not None and head in fp.splitlines():
+            try:
+                age = time.time() - (path / ".git").stat().st_ctime
+            except OSError:
+                age = FRESH_TREE_SECONDS
+            if age < FRESH_TREE_SECONDS:
+                return None, f"no work of its own yet (added {int(age // 3600)}h ago)"
     if sh(["git", "-C", str(path), "merge-base", "--is-ancestor", "HEAD", "origin/main"]) is not None:
-        return f"on origin/main{suffix}"
+        return f"on origin/main{suffix}", None
     cherry = sh(["git", "-C", str(path), "cherry", "origin/main", "HEAD"])
     if cherry is not None and not any(l.startswith("+") for l in cherry.splitlines()):
-        return f"every commit is in origin/main{suffix}"
-    return None
+        return f"every commit is in origin/main{suffix}", None
+    if pr:
+        return None, f"its PR #{pr[0]} was closed unmerged"
+    return None, None
 
 
 def unpushed_count(path: Path) -> int | None:
@@ -412,6 +469,29 @@ def live_db_names(paths: list[Path]) -> set[str]:
     return live
 
 
+def db_still_orphan(name: str) -> str | None:
+    """Rechecked just before a drop: the world moves between plan and apply — a new
+    worktree can have claimed this name, and live connections mean someone is in it."""
+    try:
+        trees = dev_env.worktrees()
+    except subprocess.CalledProcessError:
+        trees = []
+    live = live_db_names([p for p, _ in trees if p.is_dir()])
+    if name in live:
+        return "a worktree now names it"
+    out = sh(["docker", "exec", "-i", PG_CONTAINER, "psql", "-XqtA", "-U", "fooddb",
+              "-d", "postgres", "-c",
+              f"select count(*) from pg_stat_activity where datname = '{name}'"], cwd=ROOT)
+    if out is None:
+        return "its connections could not be checked"
+    try:
+        if int(out.strip()) > 0:
+            return "it has live connections"
+    except ValueError:
+        return "its connections could not be checked"
+    return None
+
+
 # ── The plan ─────────────────────────────────────────────────────────────────
 
 @dataclass
@@ -420,6 +500,33 @@ class Action:
     kb: int | None = None         # measured size, when there is one
     steps: list[Step] = field(default_factory=list)
     name: str = ""                # what its applied steps are reported as: `✓ <name>: <label>`
+    guard: object = None          # () -> str | None: rechecked just before its steps run —
+                                  # a non-None answer skips them, the world moved
+
+
+def worktree_guard(path: Path, head: str) -> str | None:
+    """Rechecked just before a retire's first step: the verdict the plan printed must still
+    hold, or the world moved while the plan sat in a terminal. A husk has nothing to check —
+    its only step is the registration, which is what was judged."""
+    if not path.is_dir():
+        return None
+    dirty = dirty_count(path)
+    if dirty is None:
+        return "its git status could not be read"
+    if dirty > 0:
+        return f"it gained {dirty} uncommitted change{'' if dirty == 1 else 's'}"
+    now = sh(["git", "-C", str(path), "rev-parse", "HEAD"])
+    if now is None or now.strip() != head:
+        return "its HEAD moved"
+    dirs, ps = cwds(), process_table()
+    if dirs is None:
+        return "its processes could not be re-listed"
+    own = own_service_pids(path, ps, dirs)
+    foreign = next((f"pid {p} {ps.get(p, (0, '?'))[1].split()[0].split('/')[-1]}"
+                    for p, d in dirs.items()
+                    if p != os.getpid() and p not in own
+                    and (d == str(path) or d.startswith(str(path) + "/"))), None)
+    return f"a process appeared in it ({foreign})" if foreign else None
 
 
 def plan_worktrees() -> tuple[list[Action], dict[str, bool], dict]:
@@ -438,30 +545,34 @@ def plan_worktrees() -> tuple[list[Action], dict[str, bool], dict]:
              "ps": process_table(), "dirs": cwds()}
     ps, dirs, prs = facts["ps"], facts["dirs"], facts["prs"]
 
+    all_paths = [p for p, _ in trees]
     actions: list[Action] = []
     stale: dict[str, bool] = {}
     for path, branch in trees:
         exists = path.is_dir()
-        blocker = retire_blocker(path, exists, main, cwd)
-        own = own_service_pids(path, ps) if exists and not blocker else set()
+        claimed = live_db_names([p for p in all_paths if p != path and p.is_dir()])
+        blocker = retire_blocker(path, exists, main, cwd, all_paths, claimed)
+        own = own_service_pids(path, ps, dirs) if exists and not blocker else set()
         procs = None if (blocker or not exists or dirs is None) else [
             f"pid {p} {ps.get(p, (0, '?'))[1].split()[0].split('/')[-1]}"
             for p, d in dirs.items()
             if p != os.getpid() and p not in own
             and (d == str(path) or d.startswith(str(path) + "/"))]
-        merged = None if (blocker or not exists) else merged_reason(path, branch, prs)
+        merged, note = (None, None) if (blocker or not exists) else merged_reason(path, branch, prs)
         unpushed = None if (blocker or not exists) else unpushed_count(path)
-        is_stale, reason = verdict(Facts(blocker, exists, procs, merged, unpushed))
+        is_stale, reason = verdict(Facts(blocker, exists, procs, merged, unpushed, note))
         stale[str(path)] = is_stale
         if not is_stale:
             actions.append(Action(f"KEEP  {path}  {reason}"))
             continue
-        steps = retire_plan(path, main, exists)
+        steps = retire_plan(path, main, exists, claimed)
         kb = du_kb(path) if exists else None
         line = f"STALE {path}  {reason}"
         if kb is not None:
             line += f"  [{size(kb)}]"
-        actions.append(Action(line, kb, steps, name=branch or path.name))
+        head = (sh(["git", "-C", str(path), "rev-parse", "HEAD"]) or "").strip() if exists else ""
+        actions.append(Action(line, kb, steps, name=branch or path.name,
+                              guard=lambda p=path, h=head: worktree_guard(p, h)))
     return actions, stale, facts
 
 
@@ -480,20 +591,32 @@ def plan_rest(survivors: list[tuple[Path, str]], gone_roots: list[str], facts: d
     branch_acts: list[Action] = []
     for line in refs.splitlines():
         name, _, tip = line.partition(" ")
+        if name == "main":
+            branch_acts.append(Action(f"KEEP  branch {name}  the default branch"))
+            continue
         if name in checked:
             branch_acts.append(Action(f"KEEP  branch {name}  checked out in {checked[name]}"))
             continue
+        entry = prs.get(name, {})
+        if entry.get("open"):
+            branch_acts.append(Action(
+                f"KEEP  branch {name}  its PR #{entry['open']} is still open"))
+            continue
+        pr = entry.get("closed")
         cherry = sh(["git", "-C", str(main), "cherry", "origin/main", name])
         cherry_clean = cherry is not None and not any(l.startswith("+") for l in cherry.splitlines())
-        pr = prs.get(name)
         merged_pr = pr[0] if pr and pr[1] == "merged" and pr[2] == tip else None
         reason = branch_reason(name, tip, checked, name in on_main, cherry_clean, merged_pr)
         if reason:
             branch_acts.append(Action(
                 f"DELETE branch {name}  {reason}", 0,
-                [Step(f"delete branch {name}", ["git", "-C", str(main), "branch", "-d", name], main)]))
+                # `branch -d` refuses cherry-clean squash merges; `update-ref -d <ref> <tip>`
+                # deletes only while the ref still equals the tip this plan judged.
+                [Step(f"delete branch {name}",
+                      ["git", "-C", str(main), "update-ref", "-d",
+                       f"refs/heads/{name}", tip], main)]))
         else:
-            why = "its PR was closed unmerged" if pr else "unmerged"
+            why = f"its PR #{pr[0]} was closed unmerged" if pr else "unmerged"
             branch_acts.append(Action(f"KEEP  branch {name}  {why}"))
     sections.append(("branches", branch_acts))
 
@@ -522,7 +645,9 @@ def plan_rest(survivors: list[tuple[Path, str]], gone_roots: list[str], facts: d
                     [Step(f"drop database {name}",
                           ["docker", "exec", "-i", PG_CONTAINER, "psql", "-XqtA", "-U", "fooddb",
                            "-d", "postgres", "-c", f'drop database "{name}" with (force)'],
-                          main)] if droppable else []))
+                          main)] if droppable else [],
+                    name=name,
+                    guard=(lambda n=name: db_still_orphan(n)) if droppable else None))
     sections.append(("databases", db_acts))
 
     # Leftover dev servers: proved ours by the needle and a cwd under a now-gone worktree.
@@ -561,12 +686,14 @@ def plan_rest(survivors: list[tuple[Path, str]], gone_roots: list[str], facts: d
         dumpdir = tree_p / "dumps"
         if not dumpdir.is_dir():
             continue
-        live = dirs is not None and any(
-            d == tree or d.startswith(tree + "/")
-            for p, d in dirs.items()
-            if SERVICE_NEEDLE.search(ps.get(p, (0, ""))[1]))
+        if dirs is None:
+            cache_acts.append(Action(
+                f"KEEP   {dumpdir}  processes could not be listed — its dumps stay"))
+            continue
+        live = any(d == tree or d.startswith(tree + "/")
+                   for p, d in dirs.items() if p != os.getpid())
         if live:
-            cache_acts.append(Action(f"KEEP   {dumpdir}  a fooddb process is running in {tree}"))
+            cache_acts.append(Action(f"KEEP   {dumpdir}  a process is running in {tree}"))
             continue
         days = sorted((f.stem[len(DUMP_PREFIX):] for f in dumpdir.glob(f"{DUMP_PREFIX}*.json")),
                       reverse=True)
@@ -605,13 +732,6 @@ def plan_rest(survivors: list[tuple[Path, str]], gone_roots: list[str], facts: d
             [Step("prune dangling images",
                   ["docker", "image", "prune", "-f", "--filter",
                    f"label=com.docker.compose.project={COMPOSE_PROJECT}"], main)]))
-        vols = (sh(["docker", "volume", "ls", "-q", "-f", "dangling=true",
-                    "-f", "name=fooddb_dumps"], cwd=main) or "").split()
-        for v in vols:
-            if v == "fooddb_dumps":
-                cache_acts.append(Action(
-                    f"RM     docker volume {v}  a dev stack's dumps, nothing mounts it", None,
-                    [Step(f"remove volume {v}", ["docker", "volume", "rm", v], main)]))
     sections.append(("caches", cache_acts))
 
     # data/ is shown, never removed: tracked name lists, not downloads.
@@ -642,6 +762,10 @@ def apply(actions: list[Action], yes: bool) -> tuple[int, int]:
         if not yes:
             for s in a.steps:
                 print(f"      → {' '.join(s.cmd)}")
+            continue
+        if a.guard and (why := a.guard()):
+            print(f"    — {a.name or a.line}: skipped — {why} (the plan's verdict no longer holds)")
+            failed += 1
             continue
         ok_all = True
         for s in a.steps:
@@ -748,7 +872,7 @@ def cmd_retire(args: list[str]) -> int:
         return 0
     if not path.is_dir():
         # The directory is already gone; all that is left is git's entry.
-        s = retire_plan(path, main, exists=False)[0]
+        s = retire_plan(path, main, exists=False, claimed=set())[0]
         ok, note = run_step(s)
         print(("✓ " if ok else "✗ ") + s.label + (f" — {note}" if note else ""))
         return 0 if ok else 1
@@ -765,13 +889,34 @@ def cmd_retire(args: list[str]) -> int:
             print(f"{path}: could not stash; refusing", file=sys.stderr)
             return 1
         print(f"stashed the uncommitted work of {path}")
+    if decide == "":
+        branch = (sh(["git", "-C", str(path), "rev-parse", "--abbrev-ref", "HEAD"]) or "").strip()
+        if branch == "HEAD":
+            n = unpushed_count(path)
+            if n is None:
+                print(f"{path}: its unpushed commits could not be counted; refusing",
+                      file=sys.stderr)
+                return 1
+            if n > 0:
+                print(f"{path} is detached with {n} unpushed commit(s) no ref keeps; "
+                      "refusing — pass --decide=delete or --force", file=sys.stderr)
+                return 1
+    # An env file copied from another tree names a foreign database: its `db.sh` step would
+    # drop THAT — refuse the whole retire so a person looks at the env.
+    claimed = live_db_names([p for p, _ in trees if p != path and p.is_dir()])
+    foreign_db = next((d for d in db_names_of(path)
+                       if not is_slot_db(d) or d in claimed), None)
+    if foreign_db:
+        print(f"{path}'s .env.worktree names {foreign_db}, a database another tree claims; "
+              "its env is wrong — fix it by hand, refusing", file=sys.stderr)
+        return 1
     ps = process_table()
     dirs = cwds()
     if dirs is None and decide != "--force":
         print("lsof could not list working directories; refusing", file=sys.stderr)
         return 1
     dirs = dirs or {}
-    own = own_service_pids(path, ps)
+    own = own_service_pids(path, ps, dirs)
     foreign = [f"pid {p} — {ps.get(p, (0, '?'))[1]}"
                for p, d in dirs.items()
                if p not in own and p != os.getpid()
@@ -783,7 +928,7 @@ def cmd_retire(args: list[str]) -> int:
     if foreign:
         print(f"forcing past them: {', '.join(foreign)}", file=sys.stderr)
     failed = 0
-    for s in retire_plan(path, main, exists=True):
+    for s in retire_plan(path, main, exists=True, claimed=claimed):
         # Decided past real changes: git must not second-guess the decision at the last step.
         if dirty and s.label == "remove the worktree":
             s = Step(s.label, ["git", "worktree", "remove", "--force", str(path)], s.cwd)
