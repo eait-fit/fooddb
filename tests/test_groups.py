@@ -256,3 +256,21 @@ def test_sync_end_to_end(tmp_path, monkeypatch):
     stats = groups.sync()
     assert stats["skipped_decided"] == 1 and stats["new"] == 0
     assert group_rows("select * from product_group where status='accepted'") == []
+
+
+def test_the_nightly_schedule_rechecks_groups(monkeypatch):
+    """#202: the worker keeps groups right when nutrients change between matches."""
+    from pq import Priority
+
+    from fooddb import jobs
+    from tests.test_db import OneOffQueue
+
+    class Recording(OneOffQueue):
+        def schedule(self, fn, **kwargs):
+            self.scheduled = getattr(self, "scheduled", {}) | {fn.__name__: kwargs}
+
+    q = Recording()
+    monkeypatch.setattr(jobs, "queue", lambda: q)
+    jobs.schedule()
+    assert q.scheduled["group_products"] == {"cron": "0 2 * * *", "priority": Priority.BATCH}
+
