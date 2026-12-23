@@ -63,3 +63,9 @@ FR xlsx DOI 10.57745/RPWYZD, ENG twin exists, datafile ids known, ~3,341 foods.
   create and decide-accept. New race test. #204-206 audited clean.
 - Suite 435/435 at tip. Heads: -1 82a39c0, -2 1be6158, -3 15bc045, -4 cbb1dc5.
 - READY → coordinator (msg.sent). New reader checks only this change.
+
+## fooddb#202 — product groups (stack #203–#206)
+- #203 (model) MERGED into main at 61674d8e after 3 review rounds by o-rv203.
+- Round-4 notes (GO 01MAJD3ME8PDV8APXKNCASQ7SS): sync catch widened on dv-202-2 (b9d93c2);
+  admin _decide catch widened on dv-202-4 (ccdce76). Suite: 437/437 at tip.
+- Heads: -2 f8de038, -3 7925be4, -4 pending. READY for #204 sent to coordinator.
