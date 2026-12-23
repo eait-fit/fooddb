@@ -515,3 +515,19 @@ def test_decide_during_a_merge_sees_the_merged_member(monkeypatch):
     assert isinstance(out[0], ValueError) and "two products" in str(out[0])
     assert group_rows("select status from product_group") == [{"status": "pending"}]
     assert group_ids() == {pa: None, pb: None}
+
+
+def test_sync_survives_a_merge_that_empties_a_candidate(monkeypatch):
+    """o-rv203 r4 note: a merge mid-run leaves a stale candidate — skip it, do not die."""
+    from fooddb import groups, ingest
+
+    ingest.run("t", "r1", [rec(id=f"off:{i}", name=f"p{i}") for i in ("a", "b")])
+    pids = _product_ids("off:a", "off:b")
+    # the candidate said {a, b}; b merged into a between the read and the write
+    monkeypatch.setattr(groups, "candidate_sets", lambda *a, **k: [[pids["off:a"], pids["off:b"]]])
+    monkeypatch.setattr(groups, "_ordered_catalogue", lambda: iter([]))
+    monkeypatch.setattr(groups, "_forbidden_products", lambda: {})
+    real_merge("off:b", "off:a")
+    stats = groups.sync()
+    assert stats["blocked_live"] == 1 and stats["new"] == 1
+    assert group_rows("select status from product_group") == []
