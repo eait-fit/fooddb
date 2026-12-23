@@ -41,6 +41,14 @@ def forbid(a: str, b: str) -> None:
                      {"a": a, "b": b})
 
 
+def _cat(*pairs: tuple[str, int]) -> list[dict]:
+    """Prepared catalogue rows (match._prepare's output shape) in one brand+name block,
+    all pairwise within the nutrient rule."""
+    return [{"unique_id": f"off:{x}", "product_id": p, "brand": "acme", "name_norm": "hummus",
+             "kcal": 200.0, "protein": 5.0, "fat": 10.0, "carbs": 20.0, "sodium": 500.0}
+            for x, p in pairs]
+
+
 def group_rows(sql: str = "select * from product_group order by id") -> list[dict]:
     with engine().connect() as conn:
         return [dict(r) for r in conn.execute(text(sql)).mappings()]
@@ -272,10 +280,10 @@ def test_sync_end_to_end(tmp_path, monkeypatch):
     groups.ungroup(g["id"], by="admin")
     before = (group_rows(), group_ids(), log())
     dry = groups.sync(dry=True)
-    assert dry["skipped_decided"] == 1 and dry["new"] == 0
+    assert dry["candidates"] == 0 and dry["new"] == 0  # the undone pair is forbidden
     assert (group_rows(), group_ids(), log()) == before
     stats = groups.sync()
-    assert stats["skipped_decided"] == 1 and stats["new"] == 0
+    assert stats["skipped_decided"] == 0 and stats["new"] == 0
     assert group_rows("select * from product_group where status='accepted'") == []
 
 
@@ -364,7 +372,7 @@ def test_a_member_of_a_live_group_is_refused_and_ungroup_clears_only_its_own():
 
 def test_a_split_takes_the_restored_product_out_of_its_group():
     """o-rv203#2: splitting a member back out leaves no cannot-link pair inside a live group —
-    the group is undone as a whole."""
+    the group is reverted as a whole (o-rv204 r2#2: the job's undo, not a human's)."""
     from fooddb import groups, review
 
     pa, pb, pc = make("a", "b", "c")
@@ -372,7 +380,7 @@ def test_a_split_takes_the_restored_product_out_of_its_group():
     real_merge("off:b", "off:a")  # b's product merges into a's; group_id on the dead product stays
     out = review.split(pa, ["off:b"], by="admin")
     assert out["restored"] is True and out["split_into"] == pb
-    assert group_rows("select status from product_group") == [{"status": "undone"}]
+    assert group_rows("select status from product_group") == [{"status": "reverted"}]
     assert group_ids() == {pa: None, pb: None, pc: None}
     assert [r["kind"] for r in log()].count("ungroup") == 3
 
@@ -558,23 +566,19 @@ def test_a_set_the_job_reverted_can_be_proposed_again(monkeypatch):
     assert group_ids() == {pa: g["id"], pb: g["id"]}
 
 
-def test_a_human_undone_set_keeps_two_of_its_members_apart(monkeypatch):
-    """o-rv204#2: a human undo or refusal carries into the rule — no rules group may hold
-    two members of a set a human took apart, exact match or not."""
+def test_a_human_undone_set_keeps_two_of_its_members_apart():
+    """o-rv204#2: a human undo or refusal forbids every pair of the closed set at write
+    time too — exact set or superset — but one shared member is a different proposal."""
     from fooddb import groups
 
     pa, pb, pc = make("a", "b", "c")
     gid = groups.create([pa, pb], "rules")
     groups.ungroup(gid, by="kirill")
-    monkeypatch.setattr(groups, "candidate_sets", lambda *a, **k: [[pa, pb, pc]])
-    monkeypatch.setattr(groups, "_ordered_catalogue", lambda: iter([]))
-    monkeypatch.setattr(groups, "_forbidden_products", lambda: {})
-    stats = groups.sync()
-    assert stats["skipped_decided"] == 1 and stats["new"] == 0
-    assert group_ids() == {pa: None, pb: None, pc: None}
+    with pytest.raises(groups.RefusedSet):
+        groups.create([pa, pb], "rules")
     with pytest.raises(groups.RefusedSet):
         groups.create([pa, pb, pc], "rules")
-    groups.create([pa, pb, pc], "admin")  # a human's own call still can
+    groups.create([pa, pc], "rules")  # one shared member is a different proposal
 
 
 def test_a_claimed_member_leaves_the_smaller_rules_group_alone(monkeypatch):
@@ -642,3 +646,121 @@ def test_the_group_products_task_rechecks_the_switch_at_run_time(monkeypatch):
     monkeypatch.setenv("FOODDB__BACKEND__GROUPS", "true")
     jobs.group_products()
     assert calls == [{"dry": False}]
+
+
+def test_a_closed_pair_leaves_the_rest_of_the_block_grouped(monkeypatch):
+    """o-rv204 r2#1: one refused pair forbids only that pair — the rest of the block still
+    groups and the live group is replaced by the bigger set that CAN be made."""
+    from fooddb import groups
+
+    pa, pb, pc, pd = make("a", "b", "c", "d")
+    groups.create([pa, pb], "rules")
+    pend = groups.create([pc, pd], "llm", status="pending")
+    groups.decide(pend, "refused", by="kirill")
+    monkeypatch.setattr(groups, "_ordered_catalogue", lambda: iter(_cat(("a", pa), ("b", pb), ("c", pc), ("d", pd))))
+    monkeypatch.setattr(groups, "_forbidden_products", lambda: {})
+    stats = groups.sync()
+    assert stats["new"] == 1 and stats["dropped"] == 1 and stats["skipped_decided"] == 0
+    [g] = group_rows("select members from product_group where status = 'accepted'")
+    assert g["members"] == [pa, pb, pc]  # d drops as the higher id of the refused pair
+
+
+def test_a_split_reverts_the_group_and_the_rest_may_group_again(monkeypatch):
+    """o-rv204 r2#2: a split's undo is 'reverted', not a human's 'undone' — the cannot_link
+    rows keep the split records apart; the other members may group again."""
+    from fooddb import groups, review
+
+    pa, pb, pc = make("a", "b", "c")
+    groups.create([pa, pb, pc], "rules")
+    real_merge("off:c", "off:a")
+    review.split(pa, ["off:c"], by="kirill")
+    assert group_rows("select status from product_group") == [{"status": "reverted"}]
+    monkeypatch.setattr(groups, "candidate_sets", lambda *a, **k: [[pa, pb]])
+    monkeypatch.setattr(groups, "_ordered_catalogue", lambda: iter([]))
+    monkeypatch.setattr(groups, "_forbidden_products", lambda: {})
+    stats = groups.sync()
+    assert stats["new"] == 1
+
+
+def test_a_human_undone_set_still_blocks_after_a_member_merges(monkeypatch):
+    """o-rv204 r2#3: closed members resolve through merges — {a,b} undone by hand keeps
+    {x,a} out after b merged into x."""
+    from fooddb import groups
+
+    pa, pb, px = make("a", "b", "x")
+    gid = groups.create([pa, pb], "rules")
+    groups.ungroup(gid, by="kirill")
+    real_merge("off:b", "off:x")
+    with pytest.raises(groups.RefusedSet):
+        groups.create([px, pa], "rules")
+    monkeypatch.setattr(groups, "_ordered_catalogue", lambda: iter(_cat(("x", px), ("a", pa))))
+    monkeypatch.setattr(groups, "_forbidden_products", lambda: {})
+    stats = groups.sync()
+    assert stats["candidates"] == 0 and stats["new"] == 0
+
+
+def test_a_split_locks_every_group_member_before_it_writes():
+    """o-rv204 r2#4: split locks all members of the group it may undo, in id order and
+    before its first write — a lower member id cannot be grabbed past it."""
+    import threading
+
+    from fooddb import groups, review
+
+    pa, pb, pc = make("a", "b", "c")
+    groups.create([pa, pb, pc], "rules")
+    real_merge("off:c", "off:a")  # so the split restores c's product and undoes the group
+    other = engine().connect()
+    tx = other.begin()
+    other.execute(text("select id from product where id = :p for update"), {"p": pa})
+    out: list = []
+
+    def attempt():
+        try:
+            out.append(review.split(pa, ["off:c"], by="kirill"))
+        except Exception as e:
+            out.append(e)
+
+    t = threading.Thread(target=attempt, daemon=True)
+    t.start()
+    t.join(timeout=3)
+    assert not out
+    assert group_rows("select status from product_group")[0]["status"] == "accepted"
+    tx.commit()
+    t.join(timeout=10)
+    other.close()
+    assert out[0]["restored"] is True
+    assert group_rows("select status from product_group")[0]["status"] == "reverted"
+
+
+def test_match_run_locks_group_members_before_it_writes(monkeypatch):
+    """o-rv204 r2#4: match.run locks members of the groups its undo can touch, in id order,
+    before its first merge write."""
+    import threading
+
+    from fooddb import groups, match
+
+    pa, pb, px = make("a", "b", "x")
+    groups.create([pa, pb], "rules")
+    forbid("off:b", "off:x")
+    monkeypatch.setattr(match, "_record_reader", lambda: None)
+    monkeypatch.setattr(match, "links", lambda records, threshold: [("off:x", "off:a", 0.99)])
+    other = engine().connect()
+    tx = other.begin()
+    other.execute(text("select id from product where id = :p for update"), {"p": pb})
+    out: list = []
+
+    def attempt():
+        try:
+            out.append(match.run())
+        except Exception as e:
+            out.append(e)
+
+    t = threading.Thread(target=attempt, daemon=True)
+    t.start()
+    t.join(timeout=3)
+    assert not out  # waits on pb's member lock before the first write
+    tx.commit()
+    t.join(timeout=10)
+    other.close()
+    assert out == [1]
+    assert group_rows("select status from product_group") == [{"status": "reverted"}]

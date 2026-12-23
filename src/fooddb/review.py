@@ -160,7 +160,7 @@ def split(product_id: int, food_ids: list[str], by: str, note: str | None = None
     """
     ids = sorted(set(food_ids))
     with engine().begin() as conn:
-        found = conn.execute(text("select merged_into from product where id = :id for update"), {"id": product_id}).first()
+        found = conn.execute(text("select merged_into from product where id = :id"), {"id": product_id}).first()
         if found is None:
             raise LookupError(f"product {product_id} not found")
         if found.merged_into is not None:
@@ -172,6 +172,33 @@ def split(product_id: int, food_ids: list[str], by: str, note: str | None = None
             raise ValueError("a split leaves at least one record in the product")
         homes = set(conn.execute(text(HOMES_SQL), {"ids": ids, "pid": product_id}).scalars())
         home = homes.pop() if len(homes) == 1 else None
+        restored = home is not None and home != product_id and resolve.canonical([home], conn) == [product_id]
+        # Lock every product this split will touch — the source, the restored home, and every
+        # member of the live groups they carry — in one id-ordered statement BEFORE the first
+        # write: the undo updates all members, and only this order matches ungroup's and stays
+        # deadlock-free (o-rv204 r2#4). Reads above are unlocked; group_id is re-read under the
+        # locks in case a group op moved it.
+        touched = {product_id} | ({home} if home else set())
+        gids = {g for g in conn.execute(text("select group_id from product where id = any(cast(:p as bigint[]))"),
+                                        {"p": sorted(touched)}).scalars() if g is not None}
+        if gids:
+            touched |= set(conn.execute(text("select id from product where group_id = any(cast(:g as bigint[]))"),
+                                        {"g": sorted(gids)}).scalars())
+        conn.execute(text("select id from product where id = any(cast(:m as bigint[])) "
+                          "order by id for update"), {"m": sorted(touched)})
+        # group_id could have moved before the locks; a group seen only now gets a second pass.
+        gids2 = {g for g in conn.execute(text("select group_id from product where id = any(cast(:p as bigint[]))"),
+                                         {"p": sorted(touched)}).scalars() if g is not None} - gids
+        if gids2:
+            conn.execute(text("""select id from product where group_id = any(cast(:g as bigint[]))
+                                 order by id for update"""), {"g": sorted(gids2)})
+        # Everything read before the locks can have shifted: re-verify under them.
+        if conn.execute(text("select merged_into from product where id = :id"),
+                        {"id": product_id}).scalar() is not None:
+            raise MergedAway(f"product {product_id} was merged meanwhile: split that one")
+        records = set(conn.execute(text("select id from food where product_id = :id"), {"id": product_id}).scalars())
+        if not set(ids) <= records or set(ids) == records:
+            raise ValueError(f"the records of product {product_id} changed meanwhile")
         restored = home is not None and home != product_id and resolve.canonical([home], conn) == [product_id]
         if restored:
             # Products merged into the home have their records here, not in the home: they keep following them.
@@ -190,12 +217,14 @@ def split(product_id: int, food_ids: list[str], by: str, note: str | None = None
         conn.execute(merge_log.insert().values(kind="split", from_product=product_id, into_product=target,
                                                food_ids=ids, by=by, note=note))
         # A split-out product cannot stay grouped with the product it left (#202): the moved and
-        # kept records are a cannot-link pair now. The group it stood in is undone as a whole —
-        # its member list always stays the set it was made with.
+        # kept records are a cannot-link pair now. The group it stood in is reverted as a whole —
+        # a job's undo (the cannot_link pair keeps the split apart; the rest may group again —
+        # o-rv204 r2#2). Its member list always stays the set it was made with.
         gid = conn.execute(text("select group_id from product where id = :t"), {"t": target}).scalar()
         if gid is not None:
             grow = conn.execute(text("select members from product_group where id = :g and status = 'accepted' "
                                      "for update"), {"g": gid}).first()
             if grow is not None:
-                groups._undo(conn, gid, sorted(grow.members), by, "a member split out of this product")
+                groups._undo(conn, gid, sorted(grow.members), by,
+                             "a member split out of this product", human=False)
     return {"product_id": product_id, "split_into": target, "records": ids, "restored": restored}
