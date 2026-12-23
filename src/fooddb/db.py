@@ -132,6 +132,12 @@ observation = Table(
     Column("review_note", Text),
     Column("evidence", Text),  # sha256 of the label photo the value was read from; null: the source record
     Index("observation_pending_idx", "food_id", postgresql_where=text("status = 'pending'")),
+    # The pending list's filter dropdowns and default sort each read one of these covering indexes:
+    # a distinct value list or a top page scans the pending index entries only, never the heap (#207).
+    Index("observation_pending_source_idx", "source", postgresql_where=text("status = 'pending'")),
+    Index("observation_pending_nutrient_idx", "nutrient", postgresql_where=text("status = 'pending'")),
+    Index("observation_pending_basis_idx", "basis", postgresql_where=text("status = 'pending'")),
+    Index("observation_pending_observed_at_idx", "observed_at", postgresql_where=text("status = 'pending'")),
 )
 
 fetch_run = Table(
