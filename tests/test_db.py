@@ -24,7 +24,7 @@ def clean():
     from fooddb.db import engine
 
     with engine().begin() as conn:
-        conn.execute(text("truncate food, observation, fetch_run, product, snapshot, snapshot_value, snapshot_dirty, fetcher_check, merge_log, cannot_link, api_key, rate_limit, account, purchase, login_token, usage_month, request_log, admin_action restart identity cascade"))
+        conn.execute(text("truncate food, observation, fetch_run, product, product_group, snapshot, snapshot_value, snapshot_dirty, fetcher_check, merge_log, cannot_link, api_key, rate_limit, account, purchase, login_token, usage_month, request_log, admin_action restart identity cascade"))
 
 
 def client(key: str | None = None):
