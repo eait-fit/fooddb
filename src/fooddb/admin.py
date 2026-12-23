@@ -1,6 +1,7 @@
 """SQLAdmin at /admin: the pending review queue with accept and reject actions (also on each row), the Review page with one
 card per food record that has pending values (failed checks explained, all latest values, the photo of a label or brand
-record), and the merge log with a split action. Accounts and purchases are read-only here. Every list has filters, search
+record), the merge & group log with a split action, and the product groups with ungroup / accept / refuse.
+Accounts and purchases are read-only here. Every list has filters, search
 and sortable columns. The menu has three sections: Review, Platform and Customers. `templates/sqladmin/base.html` adds the
 admin's CSS and JS to every page, and `sqladmin/login.html` takes the key.
 The Overview, Jobs, Requests and Users pages (adminpages.py) show the platform and run its few actions. Login takes an
@@ -23,8 +24,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from starlette.concurrency import run_in_threadpool
 
-from fooddb import adminpages, auth, checks, export, ops, resolve, review
-from fooddb.db import account, engine, food, merge_log, observation, purchase
+from fooddb import adminpages, auth, checks, export, groups, ops, resolve, review
+from fooddb.db import account, engine, food, merge_log, observation, product_group, purchase
 from fooddb.labels import photos
 
 
@@ -186,8 +187,8 @@ def split_button(row, attr, request: Request) -> Markup:
 
 
 class MergeLogView(ModelView, model=MergeLog):
-    name = "Merge"
-    name_plural = "Merge log"
+    name = "Log entry"
+    name_plural = "Merge & group log"
     category = "Review"
     icon = "fa-solid fa-code-merge"
     can_create = can_edit = can_delete = False
@@ -196,7 +197,8 @@ class MergeLogView(ModelView, model=MergeLog):
                      "by": "By", "undo": ""}
     column_searchable_list = ["by", "note"]
     column_sortable_list = ["id", "at", "kind", "from_product", "into_product", "probability", "by"]
-    column_filters = [StaticValuesFilter(MergeLog.kind, [("merge", "merge"), ("split", "split")], title="Kind")]
+    column_filters = [StaticValuesFilter(MergeLog.kind, [("merge", "merge"), ("split", "split"),
+                                                       ("group", "group"), ("ungroup", "ungroup")], title="Kind")]
     column_default_sort = ("id", True)
     column_export_exclude_list = ["undo"]
     column_formatters = {MergeLog.at: lambda m, a: when(m.at), MergeLog.food_ids: records, "undo": split_button,
@@ -211,6 +213,79 @@ class MergeLogView(ModelView, model=MergeLog):
                 await run_in_threadpool(split_merge, int(pk), request.session["key_name"])
             except (LookupError, ValueError):
                 pass  # split meanwhile, or the records moved on: nothing left to undo
+        return RedirectResponse(request.url_for("admin:list", identity=self.identity), status_code=302)
+
+
+class ProductGroup(Base):
+    __table__ = product_group
+
+    @property
+    def act(self) -> int:
+        return self.id
+
+
+def members_list(row, attr) -> Markup:
+    ids = row.members or []
+    return Markup('<span class="clip" title="{}">{}</span>').format(
+        ", ".join(map(str, ids)), ", ".join(map(str, ids[:3])) + (f" +{len(ids) - 3}" if len(ids) > 3 else ""))
+
+
+def group_buttons(row, attr, request: Request) -> Markup:
+    link = lambda name, cls, label: Markup('<a class="btn btn-sm {}" href="{}?pks={}">{}</a>').format(
+        cls, request.url_for(f"admin:action-product-group-{name}"), row.id, label)
+    if row.status == "accepted":
+        return link("ungroup", "btn-outline-danger", "Ungroup")
+    if row.status == "pending":
+        return Markup('<span class="row-actions">{} {}</span>').format(
+            link("accept", "btn-success", "Accept"), link("refuse", "btn-outline-danger", "Refuse"))
+    return Markup("")
+
+
+class ProductGroupView(ModelView, model=ProductGroup):
+    """The second list of the review section: the groups the matching rule made ('found'),
+    the proposals still 'waiting' for a decision, and the ones 'refused' or 'undone'."""
+    name = "Product group"
+    name_plural = "Product groups"
+    category = "Review"
+    icon = "fa-solid fa-object-group"
+    can_create = can_edit = can_delete = False
+    column_list = ["id", "method", "status", "members", "created_at", "decided_by", "decided_at", "note", "act"]
+    column_labels = {"created_at": "Found (UTC)", "decided_at": "Decided (UTC)", "decided_by": "By", "act": ""}
+    column_searchable_list = ["method", "note"]
+    column_sortable_list = ["id", "method", "status", "created_at"]
+    column_filters = [StaticValuesFilter(ProductGroup.status, [("accepted", "found / live"), ("pending", "waiting"),
+                                                               ("refused", "refused"), ("undone", "undone")], title="Status"),
+                      AllUniqueStringValuesFilter(ProductGroup.method)]
+    column_default_sort = ("id", True)
+    column_export_exclude_list = ["act"]
+    column_formatters = {ProductGroup.members: members_list, "act": group_buttons,
+                         ProductGroup.created_at: lambda m, a: when(m.created_at),
+                         ProductGroup.decided_at: lambda m, a: when(m.decided_at)}
+    page_size = 25
+
+    @action("ungroup", "Ungroup", "Take the selected groups apart — every member shows on its own again?")
+    async def ungroup(self, request: Request) -> RedirectResponse:
+        for pk in filter(None, request.query_params.get("pks", "").split(",")):
+            try:
+                await run_in_threadpool(groups.ungroup, int(pk), request.session["key_name"])
+            except (LookupError, groups.NotAccepted):
+                pass  # decided or undone meanwhile: nothing left to do
+        return RedirectResponse(request.url_for("admin:list", identity=self.identity), status_code=302)
+
+    @action("accept", "Accept", "Apply the selected pending groups?")
+    async def accept(self, request: Request) -> RedirectResponse:
+        return await self._decide(request, "accepted")
+
+    @action("refuse", "Refuse", "Never group the selected member sets?")
+    async def refuse(self, request: Request) -> RedirectResponse:
+        return await self._decide(request, "refused")
+
+    async def _decide(self, request: Request, verdict: str) -> RedirectResponse:
+        for pk in filter(None, request.query_params.get("pks", "").split(",")):
+            try:
+                await run_in_threadpool(groups.decide, int(pk), verdict, request.session["key_name"])
+            except (LookupError, groups.NotPending, groups.CannotLink):
+                pass  # decided meanwhile, or a cannot_link pair landed since the proposal
         return RedirectResponse(request.url_for("admin:list", identity=self.identity), status_code=302)
 
 
@@ -347,6 +422,7 @@ def mount(app: FastAPI) -> None:
     admin.add_base_view(ReviewView)
     admin.add_view(PendingView)
     admin.add_view(MergeLogView)
+    admin.add_view(ProductGroupView)
     admin.add_base_view(adminpages.JobsView)
     admin.add_base_view(adminpages.RequestsView)
     admin.add_base_view(adminpages.UsersView)

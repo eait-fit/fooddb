@@ -37,13 +37,14 @@ def test_the_admin_is_not_served_without_the_secret(monkeypatch, caplog):
 
 def test_every_page_carries_the_admin_style_and_the_three_menu_sections():
     c = admin()
-    for path in ("/admin/overview", "/admin/review", "/admin/observation/list", "/admin/merge-log/list", "/admin/users",
-                 "/admin/account/list", "/admin/purchase/list"):
+    for path in ("/admin/overview", "/admin/review", "/admin/observation/list", "/admin/merge-log/list",
+                 "/admin/product-group/list", "/admin/users", "/admin/account/list", "/admin/purchase/list"):
         page = c.get(path).text
         assert "--fd-accent" in page, path  # base.html adds the CSS to model views too
         for section in ("Review", "Platform", "Customers"):
             assert f'data-sqladmin-menu-category="{section}"' in page, (path, section)
-        for link in ("/admin/overview", "/admin/review", "/admin/observation/list", "/admin/merge-log/list", "/admin/jobs",
+        for link in ("/admin/overview", "/admin/review", "/admin/observation/list", "/admin/merge-log/list",
+                     "/admin/product-group/list", "/admin/jobs",
                      "/admin/requests", "/admin/users", "/admin/account/list", "/admin/purchase/list"):
             assert f'href="http://testserver{link}"' in page, (path, link)
 
@@ -121,6 +122,30 @@ def test_the_merge_log_filters_by_kind_and_a_merge_row_has_a_split_button():
     assert page.count("action/split?pks=") == 1  # the new split row has no button of its own
     assert "action/split?pks=" not in c.get("/admin/merge-log/list", params={"kind": "split"}).text
     assert "action/split?pks=" in c.get("/admin/merge-log/list", params={"kind": "merge"}).text
+
+
+def test_the_group_list_shows_status_and_ungroups_an_accepted_group():
+    from fooddb import groups, ingest
+
+    vals = {"ENERC_KCAL": 200.0, "PROCNT": 5.0, "FAT": 10.0}
+    ingest.run("t", "r1", [rec(id="off:g1", name="Hummus", brand="ACME", values=vals),
+                           rec(id="off:g2", name="ACME Hummus", brand="acme", values=vals),
+                           rec(id="off:g3", name="Tahini", brand="acme", values=vals)])
+    pids = {r["id"]: r["product_id"] for r in rows("select id, product_id from food")}
+    gid = groups.create([pids["off:g1"], pids["off:g2"]], "rules", by="t")
+    pending = groups.create([pids["off:g1"], pids["off:g3"]], "llm", status="pending", note="model proposal")
+    c = admin()
+    page = c.get("/admin/product-group/list").text
+    assert "found / live" in page and "waiting" in page  # the filter names what the list holds
+    assert f"action/ungroup?pks={gid}" in page
+    assert f"action/accept?pks={pending}" in page and f"action/refuse?pks={pending}" in page
+    assert c.get(f"/admin/product-group/action/ungroup?pks={gid}", follow_redirects=False).status_code == 302
+    assert "action/ungroup?pks=" not in c.get("/admin/product-group/list").text
+    assert rows("select status from product_group where id = :g", g=gid)[0]["status"] == "undone"
+    # a pending group decided from the list
+    assert c.get(f"/admin/product-group/action/refuse?pks={pending}", follow_redirects=False).status_code == 302
+    [g] = rows("select status, decided_by from product_group where id = :g", g=pending)
+    assert (g["status"], g["decided_by"]) == ("refused", "ops")
 
 
 def test_accounts_and_purchases_show_formatted_numbers_and_filter():
