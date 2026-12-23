@@ -280,3 +280,20 @@ def test_search_folds_a_group_to_one_entry_but_barcode_stays_exact():
     # the member's own barcode still lands on its own product
     found = search.by_barcode("00012345678905")
     assert len(found) == 1 and found[0]["records"] == ["off:g1"]
+
+
+def test_the_nightly_schedule_rechecks_groups(monkeypatch):
+    """#202: the worker keeps groups right when nutrients change between matches."""
+    from pq import Priority
+
+    from fooddb import jobs
+    from tests.test_db import OneOffQueue
+
+    class Recording(OneOffQueue):
+        def schedule(self, fn, **kwargs):
+            self.scheduled = getattr(self, "scheduled", {}) | {fn.__name__: kwargs}
+
+    q = Recording()
+    monkeypatch.setattr(jobs, "queue", lambda: q)
+    jobs.schedule()
+    assert q.scheduled["group_products"] == {"cron": "0 2 * * *", "priority": Priority.BATCH}
