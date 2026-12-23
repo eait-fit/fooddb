@@ -13,9 +13,18 @@ members of one group, and `create` refuses such a set outright.
 
 from sqlalchemy import func, text, update
 
+from fooddb import resolve
 from fooddb.db import engine, merge_log, product, product_group
 
 class CannotLink(ValueError):
+    pass
+
+
+class AlreadyGrouped(ValueError):
+    pass
+
+
+class RefusedSet(ValueError):
     pass
 
 
@@ -40,10 +49,17 @@ def _forbidden(conn, members: list[int]) -> list[tuple[int, int]]:
 
 
 def _apply(conn, gid: int, members: list[int], kind: str, by: str | None, note: str | None) -> None:
-    """Write the membership (`product.group_id`) and one merge_log row per member."""
+    """Write the membership (`product.group_id`) and one merge_log row per member. An ungroup
+    clears and logs only products that still carry this group — a member already folded into a
+    newer group stays put."""
     rep = members[0]
-    conn.execute(update(product).where(product.c.id.in_(members))
-                 .values(group_id=gid if kind == "group" else None))
+    if kind == "ungroup":
+        live = sorted(conn.execute(text("select id from product where id = any(cast(:m as bigint[])) and group_id = :g"),
+                                   {"m": members, "g": gid}).scalars())
+        conn.execute(update(product).where(product.c.id.in_(live)).values(group_id=None))
+        members = live
+    else:
+        conn.execute(update(product).where(product.c.id.in_(members)).values(group_id=gid))
     for pid in members:
         ids = conn.execute(text("select id from food where product_id = :p order by id"),
                            {"p": pid}).scalars().all()
@@ -51,17 +67,33 @@ def _apply(conn, gid: int, members: list[int], kind: str, by: str | None, note: 
                                                food_ids=ids, by=by, note=note))
 
 
+def _require_free(conn, members: list[int]) -> None:
+    """A member already inside a live group is refused, never silently moved."""
+    taken = conn.execute(text("""
+        select p.id, p.group_id from product p join product_group g on g.id = p.group_id
+        where p.id = any(cast(:m as bigint[])) and g.status = 'accepted' for update of p
+    """), {"m": members}).all()
+    if taken:
+        raise AlreadyGrouped(f"already in a live group: {sorted((t.id, t.group_id) for t in taken)}")
+
+
 def create(member_ids: list[int], method: str, *, status: str = "accepted",
            by: str | None = None, note: str | None = None) -> int:
     """Make a group of products. 'accepted' (the default) applies membership at once;
     'pending' only records the proposal — `decide` applies or refuses it."""
-    members = sorted(set(member_ids))
-    if len(members) < 2:
-        raise ValueError("a group needs at least two products")
     with engine().begin() as conn:
+        members = sorted(set(resolve.canonical(list(set(member_ids)), conn)))
+        if len(members) < 2:
+            raise ValueError("a group needs at least two products")
+        decided = conn.execute(text("select id from product_group where members = cast(:m as bigint[]) and status = 'refused'"),
+                               {"m": members}).scalar()
+        if decided is not None:
+            raise RefusedSet(f"the same member set was refused as group {decided}")
         conflicts = _forbidden(conn, members)
         if conflicts:
             raise CannotLink(f"cannot_link pairs between members: {conflicts}")
+        if status == "accepted":
+            _require_free(conn, members)
         gid = conn.execute(product_group.insert().values(
             method=method, status=status, members=members, note=note,
             decided_by=by if status != "pending" else None,
@@ -84,14 +116,18 @@ def decide(group_id: int, verdict: str, by: str, note: str | None = None) -> dic
             raise LookupError(f"product_group {group_id} not found")
         if row.status != "pending":
             raise NotPending(f"product_group {group_id} is {row.status}, not pending")
-        members = sorted(row.members)
+        members = sorted(set(resolve.canonical(list(row.members), conn)))
         if verdict == "accepted":
+            if len(members) < 2:
+                raise ValueError("fewer than two products remain after resolving merges")
             conflicts = _forbidden(conn, members)
             if conflicts:
                 raise CannotLink(f"cannot_link pairs between members: {conflicts}")
+            _require_free(conn, members)
             _apply(conn, group_id, members, "group", by, note)
         conn.execute(update(product_group).where(product_group.c.id == group_id)
                      .values(status=verdict, decided_by=by, decided_at=func.now(),
+                             members=members,
                              note=note if note is not None else product_group.c.note))
     return {"group_id": group_id, "status": verdict, "members": members}
 
