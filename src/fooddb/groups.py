@@ -11,6 +11,7 @@ group — every member's `group_id` clears and the log records the leaving.
 members of one group, and `create` refuses such a set outright.
 """
 
+import os
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -19,6 +20,13 @@ from sqlalchemy import func, select, text, update
 from fooddb.db import engine, merge_log, product, product_group
 
 NUTRIENTS = ("kcal", "protein", "fat", "carbs", "sodium")
+
+
+def enabled() -> bool:
+    """Group writes are off until $FOODDB__BACKEND__GROUPS=true (#202): a deploy alone writes
+    nothing — the post-match task and the nightly run start only after the rule's groups were
+    reviewed. A dry `sync` never writes either way."""
+    return os.environ.get("FOODDB__BACKEND__GROUPS", "false").lower() == "true"
 
 # The rule (#202): same brand and same name words is a candidate block; a group inside it must be
 # a CLIQUE — every member within 3% (+1 absolute, match._near's slack) of every other on each
