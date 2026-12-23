@@ -8,7 +8,8 @@
 #   ./dev status                     this worktree
 #   ./dev ls [--plain]               EVERY worktree on this machine, and what each is running
 #   ./dev clean [--yes]              what a clean removes: merged worktrees, their databases
-#                                    and caches — a dry run unless --yes applies it
+#                                    and caches — asks on a terminal, a dry run in a pipe;
+#                                    --yes applies
 #   ./dev fetch [off|off-dump|off-images|fdc|table|match|all] [...]   queue work for the worker (`off --max-files 7`,
 #                                    `fdc --dataset sr_legacy`, `table --source ciqual`; `off-dump` = the full
 #                                    ~13 GB OFF dump, streamed, hours; `off-images --limit 50` = OFF photo
