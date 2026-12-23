@@ -92,6 +92,16 @@ def size(kb: int | None) -> str:
     return f"{n:.0f}K"
 
 
+def repo_worktrees() -> list[tuple[Path, str]]:
+    try:
+        trees = dev_env.worktrees()
+    except subprocess.CalledProcessError:
+        trees = []
+    if not trees:
+        raise SystemExit("dev clean: this is not a checkout of the fooddb repository")
+    return trees
+
+
 # ── The verdict (pure — tested on facts, not on this machine) ────────────────
 
 @dataclass
@@ -372,7 +382,7 @@ def plan_worktrees() -> tuple[list[Action], dict[str, bool], dict]:
     """One KEEP/STALE line per worktree, the retire steps for each STALE. Returns the lines,
     path → stale, and the collected facts the rest of the plan reuses."""
     cwd = Path.cwd().resolve()
-    trees = dev_env.worktrees()
+    trees = repo_worktrees()
     main = trees[0][0]
 
     # One fetch for all of them — worktrees share the object store — so "merged" is today's
@@ -681,7 +691,7 @@ def cmd_retire(args: list[str]) -> int:
            for d in decides):
         raise SystemExit(usage)
     decide = decides[0] if decides else ""
-    trees = dev_env.worktrees()
+    trees = repo_worktrees()
     main = trees[0][0]
     if path == main:
         raise SystemExit(f"{path} is the main worktree")
