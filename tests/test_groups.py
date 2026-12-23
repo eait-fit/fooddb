@@ -1,5 +1,7 @@
 """Product groups: create, decide, ungroup; cannot_link wins. Database suite."""
 
+from pathlib import Path
+
 import pytest
 from sqlalchemy import text
 
@@ -266,9 +268,12 @@ def test_sync_end_to_end(tmp_path, monkeypatch):
     assert g["status"] == "accepted" and len(g["members"]) == 2
     # idempotent: the same run finds the same set already live
     assert groups.sync() == {"candidates": 1, "kept": 1, "new": 0, "skipped_decided": 0, "dropped": 0, "blocked_live": 0}
-    # dry counts without writing
+    # dry counts without writing: a human's undo still blocks the set (o-rv204#7)
     groups.ungroup(g["id"], by="admin")
-    assert groups.sync(dry=True)["dropped"] == 0 or True  # undone sets are never re-proposed
+    before = (group_rows(), group_ids(), log())
+    dry = groups.sync(dry=True)
+    assert dry["skipped_decided"] == 1 and dry["new"] == 0
+    assert (group_rows(), group_ids(), log()) == before
     stats = groups.sync()
     assert stats["skipped_decided"] == 1 and stats["new"] == 0
     assert group_rows("select * from product_group where status='accepted'") == []
@@ -397,7 +402,9 @@ def test_a_refused_member_set_cannot_be_created_again():
         groups.create([pa, pb], "rules")
     with pytest.raises(groups.RefusedSet):
         groups.create([pb, pa], "llm", status="pending")
-    groups.create([pa, pb, *make("c")], "rules")  # a different set is a different proposal
+    with pytest.raises(groups.RefusedSet):
+        groups.create([pa, pb, *make("c")], "rules")  # o-rv204#2: two refused members stay apart
+    groups.create([pb, *make("d")], "rules")  # sharing only one member is a different proposal
 
 
 def _product_ids(*record_ids: str) -> dict[str, int]:
@@ -434,7 +441,7 @@ def test_sync_skips_a_set_an_llm_or_admin_group_owns(monkeypatch):
     monkeypatch.setattr(groups, "_ordered_catalogue", lambda: iter([]))
     monkeypatch.setattr(groups, "_forbidden_products", lambda: {})
     stats = groups.sync()
-    assert stats["blocked_live"] == 1 and stats["new"] == 1
+    assert stats["blocked_live"] == 1 and stats["new"] == 0
     assert group_ids()[pids["off:a"]] == live
 def test_a_merge_undoes_a_group_spanning_a_cannot_link_pair(monkeypatch):
     """o-rv203 r2#1: a merge carrying a cannot_link record into a member undoes the live group."""
@@ -447,7 +454,7 @@ def test_a_merge_undoes_a_group_spanning_a_cannot_link_pair(monkeypatch):
     monkeypatch.setattr(match, "links", lambda records, threshold: [("off:x", "off:a", 0.99)])
     assert match.run() == 1
     # x's records moved into a's product: the group now spans the (b, x) pair a reviewer split
-    assert group_rows("select status from product_group") == [{"status": "undone"}]
+    assert group_rows("select status from product_group") == [{"status": "reverted"}]
     assert group_ids() == {pa: None, pb: None, px: None}
     assert [r["kind"] for r in log()].count("ungroup") == 2
 
@@ -529,5 +536,109 @@ def test_sync_survives_a_merge_that_empties_a_candidate(monkeypatch):
     monkeypatch.setattr(groups, "_forbidden_products", lambda: {})
     real_merge("off:b", "off:a")
     stats = groups.sync()
-    assert stats["blocked_live"] == 1 and stats["new"] == 1
+    assert stats["blocked_live"] == 1 and stats["new"] == 0
     assert group_rows("select status from product_group") == []
+
+
+def test_a_set_the_job_reverted_can_be_proposed_again(monkeypatch):
+    """o-rv204#1: 'reverted' — the job's own undo — decides nothing; when the rule wants the
+    set again it is created again. Only a human's 'undone' blocks."""
+    from fooddb import groups
+
+    pa, pb = make("a", "b")
+    gid = groups.create([pa, pb], "rules", by="match")
+    groups.ungroup(gid, by="match", note="no longer holds", human=False)
+    assert group_rows("select status from product_group") == [{"status": "reverted"}]
+    monkeypatch.setattr(groups, "candidate_sets", lambda *a, **k: [[pa, pb]])
+    monkeypatch.setattr(groups, "_ordered_catalogue", lambda: iter([]))
+    monkeypatch.setattr(groups, "_forbidden_products", lambda: {})
+    stats = groups.sync()
+    assert stats["new"] == 1 and stats["skipped_decided"] == 0
+    [g] = group_rows("select id from product_group where status = 'accepted'")
+    assert group_ids() == {pa: g["id"], pb: g["id"]}
+
+
+def test_a_human_undone_set_keeps_two_of_its_members_apart(monkeypatch):
+    """o-rv204#2: a human undo or refusal carries into the rule — no rules group may hold
+    two members of a set a human took apart, exact match or not."""
+    from fooddb import groups
+
+    pa, pb, pc = make("a", "b", "c")
+    gid = groups.create([pa, pb], "rules")
+    groups.ungroup(gid, by="kirill")
+    monkeypatch.setattr(groups, "candidate_sets", lambda *a, **k: [[pa, pb, pc]])
+    monkeypatch.setattr(groups, "_ordered_catalogue", lambda: iter([]))
+    monkeypatch.setattr(groups, "_forbidden_products", lambda: {})
+    stats = groups.sync()
+    assert stats["skipped_decided"] == 1 and stats["new"] == 0
+    assert group_ids() == {pa: None, pb: None, pc: None}
+    with pytest.raises(groups.RefusedSet):
+        groups.create([pa, pb, pc], "rules")
+    groups.create([pa, pb, pc], "admin")  # a human's own call still can
+
+
+def test_a_claimed_member_leaves_the_smaller_rules_group_alone(monkeypatch):
+    """o-rv204#3: c sits in a live llm group, so {a,b,c} cannot be made — {a,b} stays
+    wanted and is NOT dropped for the impossible replacement."""
+    from fooddb import groups
+
+    pa, pb, pc, pd = make("a", "b", "c", "d")
+    rules_gid = groups.create([pa, pb], "rules")
+    llm_gid = groups.create([pc, pd], "llm")
+    cat = [{"unique_id": f"off:{x}", "product_id": p, "brand": "acme", "name_norm": "hummus",
+            "kcal": 200.0, "protein": 5.0, "fat": 10.0, "carbs": 20.0, "sodium": 500.0}
+           for x, p in (("a", pa), ("b", pb), ("c", pc))]
+    monkeypatch.setattr(groups, "_ordered_catalogue", lambda: iter(cat))
+    monkeypatch.setattr(groups, "_forbidden_products", lambda: {})
+    stats = groups.sync()
+    assert stats["kept"] == 1 and stats["dropped"] == 0 and stats["new"] == 0
+    assert group_ids() == {pa: rules_gid, pb: rules_gid, pc: llm_gid, pd: llm_gid}
+
+
+def test_sync_counts_a_group_undone_under_it(monkeypatch):
+    """o-rv204#4: a group a human undoes between sync's read and its own ungroup call is
+    counted as dropped, not raised out of the run."""
+    from fooddb import groups
+
+    pa, pb = make("a", "b")
+    gid = groups.create([pa, pb], "rules")
+    monkeypatch.setattr(groups, "candidate_sets", lambda *a, **k: [])
+    monkeypatch.setattr(groups, "_ordered_catalogue", lambda: iter([]))
+    monkeypatch.setattr(groups, "_forbidden_products", lambda: {})
+    real_ungroup = groups.ungroup
+
+    def racing(g, **kw):
+        real_ungroup(g, by="kirill")
+        return real_ungroup(g, **kw)
+
+    monkeypatch.setattr(groups, "ungroup", racing)
+    stats = groups.sync()
+    assert stats["dropped"] == 1
+    assert group_rows("select status from product_group") == [{"status": "undone"}]
+
+
+def test_the_groups_workdir_leaves_a_live_match_dir_alone(tmp_path, monkeypatch):
+    """o-rv204#5: `run groups --dry` beside the match worker sweeps only its own prefix."""
+    monkeypatch.setenv("FOODDB__BACKEND__DUMP_DIR", str(tmp_path))
+    from fooddb import groups
+
+    live = tmp_path / "match-work" / "fooddb-match-abc123"
+    live.mkdir(parents=True)
+    stale = tmp_path / "match-work" / "fooddb-groups-old"
+    stale.mkdir(parents=True)
+    with groups._workdir() as workdir:
+        assert live.is_dir() and not stale.exists()
+        assert Path(workdir).name.startswith("fooddb-groups-")
+
+
+def test_the_group_products_task_rechecks_the_switch_at_run_time(monkeypatch):
+    """o-rv204#7: a task queued while the switch was on writes nothing once it is off."""
+    from fooddb import groups, jobs
+
+    calls = []
+    monkeypatch.setattr(groups, "sync", lambda **kw: calls.append(kw))
+    jobs.group_products()
+    assert calls == []
+    monkeypatch.setenv("FOODDB__BACKEND__GROUPS", "true")
+    jobs.group_products()
+    assert calls == [{"dry": False}]

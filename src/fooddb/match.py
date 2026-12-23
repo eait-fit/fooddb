@@ -314,7 +314,7 @@ def run(threshold: float = THRESHOLD) -> int:
             """)).all()
             for row in bad:
                 groups._undo(conn, row.id, sorted(row.members), "match",
-                             "a merge brought a cannot_link pair inside")
+                             "a merge brought a cannot_link pair inside", human=False)
     return merged
 
 
