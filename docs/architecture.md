@@ -1044,7 +1044,7 @@ erDiagram
     product_group {
         bigint id PK
         text method "rules, llm or admin"
-        text status "accepted, pending, refused or undone"
+        text status "accepted, pending, refused, undone or reverted"
         bigint_array members "the product ids the group was made with"
         timestamptz created_at
         text decided_by
@@ -1253,6 +1253,9 @@ Twenty-seven Alembic migrations make this schema:
   (`alembic/versions/0026_selfhost_keys.py`).
 - `0027` adds `product_group`, `product.group_id` and the `group`/`ungroup` `merge_log` kinds
   (`alembic/versions/0027_product_groups.py`). Downgrading deletes the `group`/`ungroup` log rows.
+- `0028` adds the `reverted` group status — the job's own undo, which decides nothing, unlike a
+  human's `undone` — and a partial index on decided member sets
+  (`alembic/versions/0028_group_reverted.py`).
 
 `observation` has no unique key. The comparison in `_observations` makes a re-run idempotent.
 The index `observation_latest_idx` serves the "newest per record and nutrient" queries.
