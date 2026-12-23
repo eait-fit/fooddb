@@ -76,3 +76,10 @@ FR xlsx DOI 10.57745/RPWYZD, ENG twin exists, datafile ids known, ~3,341 foods.
 - ungroup/decide: product locks in id order, then group row, status re-read; sync counts
   raced NotAccepted. Groups workdir own prefix fooddb-groups-*. Partial idx decided members.
 - Suite 443/443. Heads: -2 52cc417, -3 94d130d, -4 2c5c6b5. READY → coordinator (queued).
+
+## 23:05Z — #204 o-rv204 round 2 (6 findings) done
+- Closed sets become forbidden pairs inside candidate_sets (rest of block still groups).
+- split's undo is 'reverted' (human=False). Decided sets resolve through merges.
+- split/match.run lock all touched products (merge set + group members) before first write;
+  decide locks named+resolved in one statement pre-group-lock. Partial idx on id not array.
+- Suite 448/448. Heads: -2 0f16274, -3 d6cfe9e, -4 3502168. READY → coordinator queued.
