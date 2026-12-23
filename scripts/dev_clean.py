@@ -469,9 +469,16 @@ def live_db_names(paths: list[Path]) -> set[str]:
     return live
 
 
+NEVER_DB = {"fooddb", "fooddb__test"}
+
+
 def db_still_orphan(name: str) -> str | None:
     """Rechecked just before a drop: the world moves between plan and apply — a new
-    worktree can have claimed this name, and live connections mean someone is in it."""
+    worktree can have claimed this name, and live connections mean someone is in it.
+    The main database and its test database are refused BY NAME here, whatever the
+    plan said."""
+    if name in NEVER_DB:
+        return "it is the main database"
     try:
         trees = dev_env.worktrees()
     except subprocess.CalledProcessError:

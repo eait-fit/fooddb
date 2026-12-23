@@ -157,6 +157,11 @@ class TestPidfiles:
         assert dev_clean.own_service_pids(
             wt, ps, {**dirs, 8: "/repo/other", 9: str(wt)}) == set()
 
+    def test_the_main_databases_are_refused_by_name(self):
+        # Whatever the plan said, the last step before a drop refuses these.
+        assert dev_clean.db_still_orphan("fooddb") == "it is the main database"
+        assert dev_clean.db_still_orphan("fooddb__test") == "it is the main database"
+
     def test_no_cwd_answer_means_no_excused_pids(self, tmp_path):
         wt = tmp_path / "wt"
         (wt / ".dev").mkdir(parents=True)
