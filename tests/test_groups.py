@@ -272,10 +272,12 @@ def test_sync_end_to_end(tmp_path, monkeypatch):
     ])
     stats = groups.sync()
     [g] = group_rows()
-    assert stats == {"candidates": 1, "kept": 0, "new": 1, "skipped_decided": 0, "dropped": 0, "blocked_live": 0}
+    assert stats == {"candidates": 1, "kept": 0, "new": 1, "skipped_decided": 0, "blocked_decided": 0,
+                     "dropped": 0, "blocked_live": 0}
     assert g["status"] == "accepted" and len(g["members"]) == 2
     # idempotent: the same run finds the same set already live
-    assert groups.sync() == {"candidates": 1, "kept": 1, "new": 0, "skipped_decided": 0, "dropped": 0, "blocked_live": 0}
+    assert groups.sync() == {"candidates": 1, "kept": 1, "new": 0, "skipped_decided": 0,
+                             "blocked_decided": 0, "dropped": 0, "blocked_live": 0}
     # dry counts without writing: a human's undo still blocks the set (o-rv204#7)
     groups.ungroup(g["id"], by="admin")
     before = (group_rows(), group_ids(), log())
@@ -740,3 +742,52 @@ def test_match_run_locks_group_members_before_it_writes(monkeypatch):
     other.close()
     assert out == [1]
     assert group_rows("select status from product_group") == [{"status": "reverted"}]
+
+
+def test_closed_pairs_sharing_a_member_do_not_chain_drops(monkeypatch):
+    """o-rv204 r3#1: {a,b} and {b,c} refused — b drops for a, but c stays: only KEPT ids
+    forbid. The live {a,c} group survives."""
+    from fooddb import groups
+
+    pa, pb, pc = make("a", "b", "c")
+    keep_gid = groups.create([pa, pc], "rules")
+    for pair in ([pa, pb], [pb, pc]):
+        pend = groups.create(pair, "llm", status="pending")
+        groups.decide(pend, "refused", by="kirill")
+    monkeypatch.setattr(groups, "_ordered_catalogue", lambda: iter(_cat(("a", pa), ("b", pb), ("c", pc))))
+    monkeypatch.setattr(groups, "_forbidden_products", lambda: {})
+    stats = groups.sync()
+    assert stats["kept"] == 1 and stats["dropped"] == 0 and stats["new"] == 0
+    assert stats["blocked_decided"] == 1  # only b is held back
+    assert group_ids() == {pa: keep_gid, pb: None, pc: keep_gid}
+
+
+def test_create_locks_resolved_survivors_with_the_named_members():
+    """o-rv204 r3#2: create locks named and resolved ids in one id-ordered statement —
+    a survivor with a lower id than every named member is taken before the first write."""
+    import threading
+
+    from fooddb import groups
+
+    pa, pb, pc = make("a", "b", "c")
+    real_merge("off:b", "off:a")  # named b resolves to the lower survivor pa
+    other = engine().connect()
+    tx = other.begin()
+    other.execute(text("select id from product where id = :p for update"), {"p": pa})
+    out: list = []
+
+    def attempt():
+        try:
+            out.append(groups.create([pb, pc], "rules"))
+        except Exception as e:
+            out.append(e)
+
+    t = threading.Thread(target=attempt, daemon=True)
+    t.start()
+    t.join(timeout=3)
+    assert not out
+    tx.commit()
+    t.join(timeout=10)
+    other.close()
+    [g] = group_rows("select members from product_group")
+    assert g["members"] == [pa, pc]
