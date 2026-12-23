@@ -284,8 +284,8 @@ class ProductGroupView(ModelView, model=ProductGroup):
         for pk in filter(None, request.query_params.get("pks", "").split(",")):
             try:
                 await run_in_threadpool(groups.decide, int(pk), verdict, request.session["key_name"])
-            except (LookupError, groups.NotPending, groups.CannotLink):
-                pass  # decided meanwhile, or a cannot_link pair landed since the proposal
+            except (LookupError, groups.NotPending, groups.CannotLink, groups.AlreadyGrouped, ValueError):
+                pass  # decided meanwhile, or a merge made the set stale since it was proposed
         return RedirectResponse(request.url_for("admin:list", identity=self.identity), status_code=302)
 
 

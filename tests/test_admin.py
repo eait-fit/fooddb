@@ -240,3 +240,18 @@ def test_the_review_column_names_its_snapshot_day_and_a_record_after_it_is_not_i
     assert f"Served in snapshot {snapshot.today()}" in page and "not in snapshot yet" not in page and ">none<" in page
     ingest.run("t", "late", [rec(id="fdc:2", name="Late", values=TYPO)])
     assert "not in snapshot yet" in c.get("/admin/review").text
+
+
+def test_accepting_a_stale_group_proposal_is_a_quiet_skip():
+    """o-rv203 r4 note: a merge between proposal and accept must not 500 the admin."""
+    from fooddb import groups, ingest
+    from tests.test_groups import real_merge
+
+    vals = {"ENERC_KCAL": 200.0}
+    ingest.run("t", "r1", [rec(id="off:s1", name="A", values=vals), rec(id="off:s2", name="B", values=vals)])
+    pids = {r["id"]: r["product_id"] for r in rows("select id, product_id from food")}
+    pending = groups.create([pids["off:s1"], pids["off:s2"]], "llm", status="pending")
+    real_merge("off:s2", "off:s1")  # one product remains: the accept would raise the ValueError
+    c = admin()
+    assert c.get(f"/admin/product-group/action/accept?pks={pending}", follow_redirects=False).status_code == 302
+    assert rows("select status from product_group where id = :g", g=pending)[0]["status"] == "pending"
