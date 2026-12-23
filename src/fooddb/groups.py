@@ -220,13 +220,20 @@ def _apply(conn, gid: int, members: list[int], kind: str, by: str | None, note: 
 
 
 def _require_free(conn, members: list[int]) -> None:
-    """A member already inside a live group is refused, never silently moved."""
-    taken = conn.execute(text("""
-        select p.id, p.group_id from product p join product_group g on g.id = p.group_id
-        where p.id = any(cast(:m as bigint[])) and g.status = 'accepted' for update of p
-    """), {"m": members}).all()
-    if taken:
-        raise AlreadyGrouped(f"already in a live group: {sorted((t.id, t.group_id) for t in taken)}")
+    """A member already inside a live group is refused, never silently moved. Every member row
+    is locked in id order first — without that, two overlapping creates both pass the check on a
+    free product and one steals the other's member (o-rv203)."""
+    # Two statements: after a lock wait Postgres returns the updated product row but the join
+    # columns stay stale, so the group's status must be read after the lock, not joined in it.
+    rows = conn.execute(text("select id, group_id from product where id = any(cast(:m as bigint[])) "
+                             "order by id for update"), {"m": members}).all()
+    gids = [r.group_id for r in rows if r.group_id is not None]
+    if gids:
+        live = dict(conn.execute(text("select id, 1 from product_group where id = any(cast(:g as bigint[])) "
+                                      "and status = 'accepted'"), {"g": gids}).all())
+        taken = [(r.id, r.group_id) for r in rows if r.group_id in live]
+        if taken:
+            raise AlreadyGrouped(f"already in a live group: {sorted(taken)}")
 
 
 def create(member_ids: list[int], method: str, *, status: str = "accepted",
@@ -295,8 +302,14 @@ def ungroup(group_id: int, by: str, note: str | None = None) -> dict:
         if row.status != "accepted":
             raise NotAccepted(f"product_group {group_id} is {row.status}, not accepted")
         members = sorted(row.members)
-        _apply(conn, group_id, members, "ungroup", by, note)
-        conn.execute(update(product_group).where(product_group.c.id == group_id)
-                     .values(status="undone", decided_by=by, decided_at=func.now(),
-                             note=note if note is not None else product_group.c.note))
+        _undo(conn, group_id, members, by, note)
     return {"group_id": group_id, "status": "undone", "members": members}
+
+
+def _undo(conn, group_id: int, members: list[int], by: str | None, note: str | None) -> None:
+    """The undo half of `ungroup`, on a caller's transaction: clears membership, logs it and
+    marks the row undone. `review.split` and `match.run` call it inside their own writes."""
+    _apply(conn, group_id, members, "ungroup", by, note)
+    conn.execute(update(product_group).where(product_group.c.id == group_id)
+                 .values(status="undone", decided_by=by, decided_at=func.now(),
+                         note=note if note is not None else product_group.c.note))
