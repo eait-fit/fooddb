@@ -41,3 +41,11 @@ FR xlsx DOI 10.57745/RPWYZD, ENG twin exists, datafile ids known, ~3,341 foods.
   registered, a queued task re-checks at run time. Dry sync still counts.
 - On dv-202-2 (f440780) + env.example/compose passthrough + 2 switch tests;
   merged forward. Suite 426/426 at head e145b17.
+
+## 20:10Z — o-rv203 FIX round done, READY re-sent
+- abba0ee on dv-202-1: AlreadyGrouped/RefusedSet errors, resolve.canonical on
+  members, scoped ungroup clear, split undoes the group, downgrade deletes
+  group rows, architecture.md updated. 14 model tests.
+- 3a70014 on dv-202-2: sync ungroups stale before create + blocked_live skip.
+- Merged to -3 fb1ea93 / -4 f477907; suite 432/432 at head. READY to o-rv203
+  + coordinator (msg.sent both).
