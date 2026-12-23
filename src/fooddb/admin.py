@@ -254,7 +254,8 @@ class ProductGroupView(ModelView, model=ProductGroup):
     column_searchable_list = ["method", "note"]
     column_sortable_list = ["id", "method", "status", "created_at"]
     column_filters = [StaticValuesFilter(ProductGroup.status, [("accepted", "found / live"), ("pending", "waiting"),
-                                                               ("refused", "refused"), ("undone", "undone")], title="Status"),
+                                                               ("refused", "refused"), ("undone", "undone"),
+                                                               ("reverted", "rule moved on")], title="Status"),
                       AllUniqueStringValuesFilter(ProductGroup.method)]
     column_default_sort = ("id", True)
     column_export_exclude_list = ["act"]
