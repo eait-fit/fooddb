@@ -27,3 +27,11 @@ PR #201 open at 79df0d1. entrepot.recherche.data.gouv.fr 503 "Maintenance en cou
 ~18h+; kept watcher pid 2256533 polls 30min×24h → auto-runs real fetch + counts into
 /tmp/dv200_fetch.log when the site returns. Corroboration on PR (comment-8003241234):
 FR xlsx DOI 10.57745/RPWYZD, ENG twin exists, datafile ids known, ~3,341 foods.
+
+## 18:53Z — head 233e1c6 (dv-202-4)
+- test_db fix on dv-202-2 (drain order now includes group_products), merged forward
+  to -3/-4, all pushed.
+- Nightly `group_products` cron 02:00 added on dv-202-2 + schedule test (coordinator
+  GO 18:21: "one job stoppable/resumable/undone + a nightly run when nutrients change").
+- Full suite still owed at head — HOLD (no tests on kir until ~19:00Z), then run.
+- Full suite at head: 425 passed in 321s. Heads: -1 <same>, -2 ce85e6f, -3 2e7e4f5, -4 233e1c6.
