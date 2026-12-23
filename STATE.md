@@ -83,3 +83,11 @@ FR xlsx DOI 10.57745/RPWYZD, ENG twin exists, datafile ids known, ~3,341 foods.
 - split/match.run lock all touched products (merge set + group members) before first write;
   decide locks named+resolved in one statement pre-group-lock. Partial idx on id not array.
 - Suite 448/448. Heads: -2 0f16274, -3 d6cfe9e, -4 3502168. READY → coordinator queued.
+
+## 23:44Z — #204 o-rv204 round 3 + main merge (#210)
+- Kept-id forbids vs earlier kept ids only (transitive drop fixed); create locks named+resolved
+  in one statement (same as decide); _decided_sets returns (gid, resolved-set) via one canonical.
+- blocked_decided stat counts rules sets refused on a decided overlap.
+- #210 landed mid-review: migration re-chained 0028→0030 off 0029; architecture lists 30.
+- Both dev DBs stamped to 0030 in fooddb_schema_version (objects already present).
+- Focused suites 210/210 at tip. Heads: -2 6b32da8, -3 11ff140, -4 d32aa02. READY → coordinator.
