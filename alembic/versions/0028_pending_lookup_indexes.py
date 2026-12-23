@@ -5,10 +5,10 @@ pending index was on `food_id`, so each of those scanned every pending index ent
 heap-fetched the row for its value: ~1.3 s per dropdown, ~0.5 s per sort on production.
 
 One single-column `where status = 'pending'` index per column turns each into an index-only
-scan of the ~600 k pending entries — measured ~60 ms for the same entry count. `concurrently`
-keeps writes open while building: a build scans the table heap twice, and on production-size
-data a `count(*)` scan of `observation` (6.1 GB, 26.8 M rows) measures ~3 s, so each build
-should take well under a minute.
+scan of the ~600 k pending entries (measured 0.1–0.15 s at that scale; the sort reads the
+index in order and stops at the page). `concurrently` keeps writes open while building: a
+build scans the table heap twice, and on production-size data a `count(*)` scan of
+`observation` (6.1 GB, 26.8 M rows) measures ~3 s, so each build takes well under a minute.
 
 Revision ID: 0028
 Revises: 0027
