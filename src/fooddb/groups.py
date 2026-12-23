@@ -12,11 +12,12 @@ members of one group, and `create` refuses such a set outright.
 """
 
 import os
+import shutil
+import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 
 from sqlalchemy import func, select, text, update
-from sqlalchemy import func, text, update
 
 from fooddb import resolve
 from fooddb.db import engine, merge_log, product, product_group
@@ -102,6 +103,20 @@ def candidate_sets(records: Iterator[dict], claimed: set[int] | None = None,
     return out
 
 
+def _workdir() -> tempfile.TemporaryDirectory:
+    """Same scratch parent as match but an own prefix: `fooddb run groups --dry` driven by hand
+    runs beside the match worker, and sweeping `fooddb-match-*` on the way in would delete a
+    live match's open dir (o-rv204#5). Only stale dirs of THIS prefix are swept."""
+    from fooddb import dump
+
+    parent = dump.directory() / "match-work"
+    parent.mkdir(parents=True, exist_ok=True)
+    for stale in parent.glob("fooddb-groups-*"):
+        if stale.is_dir():
+            shutil.rmtree(stale, ignore_errors=True)
+    return tempfile.TemporaryDirectory(prefix="fooddb-groups-", dir=parent)
+
+
 def _ordered_catalogue() -> Iterator[dict]:
     """The catalogue ordered by (brand, name_norm), streamed out of a file-backed DuckDB the same
     way match materialises it: the ordered scan never coexists as Python objects."""
@@ -110,7 +125,7 @@ def _ordered_catalogue() -> Iterator[dict]:
     from fooddb import match
 
     cols = ("unique_id", "product_id", "brand", "name_norm") + NUTRIENTS
-    with match._workdir() as workdir:
+    with _workdir() as workdir:
         con = duckdb.connect(str(Path(workdir) / "groups.duckdb"))
         con.execute(f"set memory_limit = '{match.MEMORY_LIMIT}'")
         con.execute(f"set temp_directory = '{Path(workdir) / 'spill'}'")
@@ -141,33 +156,61 @@ def _forbidden_products() -> dict[int, set[int]]:
     return out
 
 
+def _decided_sets(conn) -> list[set[int]]:
+    """Member sets a HUMAN closed: refused, or undone by hand — a rules group may never again
+    hold two of their members (o-rv204#2). The job's own undo writes 'reverted', not 'undone',
+    so a set the rule moved on from stays proposable (o-rv204#1)."""
+    return [set(r.members) for r in conn.execute(
+        text("select members from product_group where status in ('refused','undone')"))]
+
+
+def _claimed(conn) -> set[int]:
+    """Products inside a live group the rules did not make (llm/admin). They are passed to
+    candidate_sets as claimed, so a rules group differing only by a claimed member stays wanted
+    — dropping it for a replacement create cannot make would lose it for good (o-rv204#3)."""
+    return set(conn.execute(text("""
+        select p.id from product p
+        join product_group g on g.id = p.group_id
+        where g.status = 'accepted' and g.method <> 'rules'""")).scalars())
+
+
 def sync(*, dry: bool = False, by: str = "match") -> dict:
     """Recompute the 'rules' groups and bring the live set to them: create the new, ungroup the
-    gone, leave the unchanged. A member set a human refused or undid (the same method) is never
-    proposed again. `dry` counts without writing — the production dry run."""
-    wanted = {tuple(m) for m in candidate_sets(_ordered_catalogue(), forbidden=_forbidden_products())}
+    gone, leave the unchanged. A set a human refused or undid — exactly, or by two shared
+    members — is never proposed again; a set the job itself reverted can come back.
+    `dry` counts without writing — the production dry run."""
     with engine().connect() as conn:
-        existing = {tuple(sorted(r.members)): (r.id, r.status) for r in conn.execute(
-            select(product_group.c.id, product_group.c.status, product_group.c.members)
-            .where(product_group.c.method == "rules"))}
+        rows = conn.execute(select(product_group.c.id, product_group.c.method,
+                                   product_group.c.status, product_group.c.members)).all()
+        decided, claimed = _decided_sets(conn), _claimed(conn)
+    existing = {tuple(sorted(r.members)): (r.id, r.status)
+                for r in rows if r.method == "rules" and r.status != "reverted"}
+    wanted = {tuple(m) for m in candidate_sets(_ordered_catalogue(), claimed=set(claimed),
+                                             forbidden=_forbidden_products())}
     keep = {m for m, (_, st) in existing.items() if st == "accepted"} & wanted
-    new = sorted(m for m in wanted if m not in existing)
-    skipped = sorted(m for m in wanted if m in existing and existing[m][1] != "accepted")
-    stale = sorted(gid for m, (gid, st) in existing.items() if st == "accepted" and m not in wanted)
-    stats = {"candidates": len(wanted), "kept": len(keep), "new": len(new),
+    skipped = sorted(m for m in wanted - keep
+                     if m in existing or any(len(set(m) & d) >= 2 for d in decided))
+    new = sorted(wanted - keep - set(skipped))
+    stale = sorted(gid for m, (gid, st) in existing.items()
+                   if st == "accepted" and m not in wanted)
+    stats = {"candidates": len(wanted), "kept": len(keep), "new": len(new) if dry else 0,
              "skipped_decided": len(skipped), "dropped": len(stale), "blocked_live": 0}
     if not dry:
         # A member can move between a stale set and a new one: the old group goes first, or the
         # create would refuse a product still inside a live group (o-rv203#1).
         for gid in stale:
-            ungroup(gid, by=by, note="no longer holds")
+            try:
+                ungroup(gid, by=by, note="no longer holds", human=False)
+            except NotAccepted:
+                pass  # decided or undone between the read and the lock: dropped already
         for members in new:
             try:
                 create(list(members), "rules", by=by)
+                stats["new"] += 1
             except (AlreadyGrouped, CannotLink, ValueError):
                 # A merge mid-run can steal a member (AlreadyGrouped), land a cannot_link pair
-                # (CannotLink), or merge members into one product (ValueError): the set is stale
-                # and tonight's run proposes it fresh.
+                # (CannotLink), merge members into one product or into a set a human closed
+                # (ValueError): the set is stale and tonight's run proposes it fresh.
                 stats["blocked_live"] += 1
     return stats
 
@@ -223,6 +266,21 @@ def _apply(conn, gid: int, members: list[int], kind: str, by: str | None, note: 
                                                food_ids=ids, by=by, note=note))
 
 
+def _decided_overlap(conn, members: list[int]) -> list[int]:
+    """Members shared two-or-more with a set a human closed (refused or undone by hand): a
+    rules group must not rejoin them (o-rv204#2). Admin/llm creates are a human's own call
+    and skip this check."""
+    prev = conn.execute(text("""select members from product_group
+        where status in ('refused','undone') and members && cast(:m as bigint[])"""),
+        {"m": members}).scalars().all()
+    shared: set[int] = set()
+    for p in prev:
+        common = set(p) & set(members)
+        if len(common) >= 2:
+            shared |= common
+    return sorted(shared)
+
+
 def _require_free(conn, members: list[int]) -> None:
     """A member already inside a live group is refused, never silently moved. Every member row
     is locked in id order first — without that, two overlapping creates both pass the check on a
@@ -259,6 +317,10 @@ def create(member_ids: list[int], method: str, *, status: str = "accepted",
                                {"m": members}).scalar()
         if decided is not None:
             raise RefusedSet(f"the same member set was refused as group {decided}")
+        if method == "rules":
+            overlap = _decided_overlap(conn, members)
+            if overlap:
+                raise RefusedSet(f"members {overlap} belong to a set a human closed")
         conflicts = _forbidden(conn, members)
         if conflicts:
             raise CannotLink(f"cannot_link pairs between members: {conflicts}")
@@ -278,20 +340,31 @@ def decide(group_id: int, verdict: str, by: str, note: str | None = None) -> dic
     if verdict not in ("accepted", "refused"):
         raise ValueError(f"verdict must be 'accepted' or 'refused', not {verdict!r}")
     with engine().begin() as conn:
-        row = conn.execute(text("select status, members from product_group where id = :g for update"),
+        row = conn.execute(text("select status, method, members from product_group where id = :g"),
                            {"g": group_id}).first()
         if row is None:
             raise LookupError(f"product_group {group_id} not found")
+        # Member products lock in id order BEFORE the group row — every writer's order — or a
+        # decide holding the group row and waiting on a product deadlocks a match that holds
+        # that product and touches the group (o-rv204#4). Members can shift between the first
+        # read and the lock, so they are re-read under it.
+        conn.execute(text("select id from product where id = any(cast(:m as bigint[])) "
+                          "order by id for update"), {"m": list(row.members)})
+        row = conn.execute(text("select status, method, members from product_group where id = :g for update"),
+                           {"g": group_id}).first()
         if row.status != "pending":
             raise NotPending(f"product_group {group_id} is {row.status}, not pending")
         if verdict == "accepted":
-            # Same order as create: member locks first, then resolution and every check.
             conn.execute(text("select id from product where id = any(cast(:m as bigint[])) "
                               "order by id for update"), {"m": list(row.members)})
             members = sorted(set(resolve.canonical(list(row.members), conn)))
             if len(members) < 2:
                 raise ValueError("fewer than two products remain after resolving merges")
             _require_free(conn, members)
+            if row.method == "rules":
+                overlap = _decided_overlap(conn, members)
+                if overlap:
+                    raise RefusedSet(f"members {overlap} belong to a set a human closed")
             conflicts = _forbidden(conn, members)
             if conflicts:
                 raise CannotLink(f"cannot_link pairs between members: {conflicts}")
@@ -305,25 +378,35 @@ def decide(group_id: int, verdict: str, by: str, note: str | None = None) -> dic
     return {"group_id": group_id, "status": verdict, "members": members}
 
 
-def ungroup(group_id: int, by: str, note: str | None = None) -> dict:
+def ungroup(group_id: int, by: str, note: str | None = None, *, human: bool = True) -> dict:
     """Take a live group apart as a whole: every member's `group_id` clears and the members
-    keep their own products. The group row stays as 'undone'."""
+    keep their own products. `human=False` is the job's own undo (`sync`, `match.run`) — the
+    row stays as 'reverted' and does not block the set the way a human's 'undone' does."""
     with engine().begin() as conn:
-        row = conn.execute(text("select status, members from product_group where id = :g for update"),
+        row = conn.execute(text("select status, members from product_group where id = :g"),
                            {"g": group_id}).first()
         if row is None:
             raise LookupError(f"product_group {group_id} not found")
+        # Products lock before the group row, in id order like every writer (o-rv204#4);
+        # status and members are re-read under the group-row lock.
+        conn.execute(text("select id from product where id = any(cast(:m as bigint[])) "
+                          "order by id for update"), {"m": list(row.members)})
+        row = conn.execute(text("select status, members from product_group where id = :g for update"),
+                           {"g": group_id}).first()
         if row.status != "accepted":
             raise NotAccepted(f"product_group {group_id} is {row.status}, not accepted")
         members = sorted(row.members)
-        _undo(conn, group_id, members, by, note)
-    return {"group_id": group_id, "status": "undone", "members": members}
+        _undo(conn, group_id, members, by, note, human=human)
+    return {"group_id": group_id, "status": "undone" if human else "reverted", "members": members}
 
 
-def _undo(conn, group_id: int, members: list[int], by: str | None, note: str | None) -> None:
+def _undo(conn, group_id: int, members: list[int], by: str | None, note: str | None,
+          *, human: bool = True) -> None:
     """The undo half of `ungroup`, on a caller's transaction: clears membership, logs it and
-    marks the row undone. `review.split` and `match.run` call it inside their own writes."""
+    marks the row undone — 'reverted' when the job itself caused it (`match.run` passes
+    human=False), so the set can be proposed again. Callers hold the member product locks."""
     _apply(conn, group_id, members, "ungroup", by, note)
     conn.execute(update(product_group).where(product_group.c.id == group_id)
-                 .values(status="undone", decided_by=by, decided_at=func.now(),
+                 .values(status="undone" if human else "reverted",
+                         decided_by=by, decided_at=func.now(),
                          note=note if note is not None else product_group.c.note))
