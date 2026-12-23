@@ -197,8 +197,5 @@ def split(product_id: int, food_ids: list[str], by: str, note: str | None = None
             grow = conn.execute(text("select members from product_group where id = :g and status = 'accepted' "
                                      "for update"), {"g": gid}).first()
             if grow is not None:
-                groups._apply(conn, gid, sorted(grow.members), "ungroup", by, "a member split out")
-                conn.execute(update(product_group).where(product_group.c.id == gid)
-                             .values(status="undone", decided_by=by, decided_at=func.now(),
-                                     note="a member split out of this product"))
+                groups._undo(conn, gid, sorted(grow.members), by, "a member split out of this product")
     return {"product_id": product_id, "split_into": target, "records": ids, "restored": restored}
