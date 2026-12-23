@@ -1,0 +1,35 @@
+"""Covering partial indexes for the pending-value list (#207). The admin's pending page asks
+Postgres, per render, for `distinct source | nutrient | basis where status = 'pending'` (the
+filter dropdowns) and `... order by observed_at desc limit 25` (the default sort). The only
+pending index was on `food_id`, so each of those scanned every pending index entry and
+heap-fetched the row for its value: ~1.3 s per dropdown, ~0.5 s per sort on production.
+
+One single-column `where status = 'pending'` index per column turns each into an index-only
+scan of the ~600 k pending entries — measured ~60 ms for the same entry count. `concurrently`
+keeps writes open while building: a build scans the table heap twice, and on production-size
+data a `count(*)` scan of `observation` (6.1 GB, 26.8 M rows) measures ~3 s, so each build
+should take well under a minute.
+
+Revision ID: 0028
+Revises: 0027
+"""
+
+from alembic import op
+
+revision = "0028"
+down_revision = "0027"
+
+_COLUMNS = ("source", "nutrient", "basis", "observed_at")
+
+
+def upgrade() -> None:
+    with op.get_context().autocommit_block():
+        for col in _COLUMNS:
+            op.execute(f"create index concurrently observation_pending_{col}_idx "
+                       f"on observation ({col}) where status = 'pending'")
+
+
+def downgrade() -> None:
+    with op.get_context().autocommit_block():
+        for col in _COLUMNS:
+            op.execute(f"drop index concurrently observation_pending_{col}_idx")

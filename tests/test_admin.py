@@ -123,6 +123,38 @@ def test_the_merge_log_filters_by_kind_and_a_merge_row_has_a_split_button():
     assert "action/split?pks=" in c.get("/admin/merge-log/list", params={"kind": "merge"}).text
 
 
+def test_a_list_page_runs_a_fixed_number_of_queries():
+    """Every list render is one key check, one pager count and one page of rows — plus one lookup per
+    dropdown filter. A query per row or a lookup per render that scans shows up here."""
+    ingest_typo()
+    c = admin()
+    counts = []
+
+    from sqlalchemy import event
+
+    from fooddb.db import engine
+
+    def heard(conn, cursor, statement, parameters, context, executemany):
+        counts[-1][0] += 1
+
+    event.listen(engine(), "before_cursor_execute", heard)
+    try:
+        for path in ("/admin/merge-log/list", "/admin/observation/list"):
+            counts.append([0])
+            assert c.get(path).status_code == 200
+    finally:
+        event.remove(engine(), "before_cursor_execute", heard)
+    assert counts == [[3], [6]]
+
+
+def test_the_pending_value_lookups_and_the_default_sort_have_partial_indexes():
+    """The pending list's dropdown lookups and default sort read covering `status = 'pending'` indexes:
+    the table holds every observation ever made, so an unpredicated index would read 50x the rows."""
+    names = {r["indexname"] for r in rows("select indexname from pg_indexes where tablename = 'observation'")}
+    for col in ("source", "nutrient", "basis", "observed_at"):
+        assert f"observation_pending_{col}_idx" in names, col
+
+
 def test_accounts_and_purchases_show_formatted_numbers_and_filter():
     seed()
     from fooddb import accounts
