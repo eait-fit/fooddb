@@ -158,9 +158,10 @@ def _forbidden_products() -> dict[int, set[int]]:
 
 def _decided_sets(conn) -> list[set[int]]:
     """Member sets a HUMAN closed: refused, or undone by hand — a rules group may never again
-    hold two of their members (o-rv204#2). The job's own undo writes 'reverted', not 'undone',
-    so a set the rule moved on from stays proposable (o-rv204#1)."""
-    return [set(r.members) for r in conn.execute(
+    hold two of their members (o-rv204#2). Stored ids resolve through merges, so a member
+    merged into another product still counts (o-rv204 r2#3). The job's own undo writes
+    'reverted', not 'undone', so a set the rule moved on from stays proposable (o-rv204#1)."""
+    return [set(resolve.canonical(list(r.members), conn)) for r in conn.execute(
         text("select members from product_group where status in ('refused','undone')"))]
 
 
@@ -176,20 +177,26 @@ def _claimed(conn) -> set[int]:
 
 def sync(*, dry: bool = False, by: str = "match") -> dict:
     """Recompute the 'rules' groups and bring the live set to them: create the new, ungroup the
-    gone, leave the unchanged. A set a human refused or undid — exactly, or by two shared
-    members — is never proposed again; a set the job itself reverted can come back.
-    `dry` counts without writing — the production dry run."""
+    gone, leave the unchanged. A set a human refused or undid is forbidden pair by pair — at
+    most one of its members per rules group, the rest still group — while a set the job
+    itself reverted can come back whole. `dry` counts without writing — the production dry run."""
     with engine().connect() as conn:
         rows = conn.execute(select(product_group.c.id, product_group.c.method,
                                    product_group.c.status, product_group.c.members)).all()
         decided, claimed = _decided_sets(conn), _claimed(conn)
     existing = {tuple(sorted(r.members)): (r.id, r.status)
                 for r in rows if r.method == "rules" and r.status != "reverted"}
+    # A set a human closed is forbidden pair by pair — at most one of its members per group —
+    # so the rest of the block still groups and a live group is not dropped for a set that
+    # cannot be made (o-rv204 r2#1).
+    forbidden = _forbidden_products()
+    for d in decided:
+        for x in d:
+            forbidden.setdefault(x, set()).update(d - {x})
     wanted = {tuple(m) for m in candidate_sets(_ordered_catalogue(), claimed=set(claimed),
-                                             forbidden=_forbidden_products())}
+                                             forbidden=forbidden)}
     keep = {m for m, (_, st) in existing.items() if st == "accepted"} & wanted
-    skipped = sorted(m for m in wanted - keep
-                     if m in existing or any(len(set(m) & d) >= 2 for d in decided))
+    skipped = sorted(m for m in wanted - keep if m in existing)
     new = sorted(wanted - keep - set(skipped))
     stale = sorted(gid for m, (gid, st) in existing.items()
                    if st == "accepted" and m not in wanted)
@@ -270,12 +277,9 @@ def _decided_overlap(conn, members: list[int]) -> list[int]:
     """Members shared two-or-more with a set a human closed (refused or undone by hand): a
     rules group must not rejoin them (o-rv204#2). Admin/llm creates are a human's own call
     and skip this check."""
-    prev = conn.execute(text("""select members from product_group
-        where status in ('refused','undone') and members && cast(:m as bigint[])"""),
-        {"m": members}).scalars().all()
     shared: set[int] = set()
-    for p in prev:
-        common = set(p) & set(members)
+    for prev in _decided_sets(conn):
+        common = prev & set(members)
         if len(common) >= 2:
             shared |= common
     return sorted(shared)
@@ -313,10 +317,9 @@ def create(member_ids: list[int], method: str, *, status: str = "accepted",
             raise ValueError("a group needs at least two products")
         if status == "accepted":
             _require_free(conn, members)
-        decided = conn.execute(text("select id from product_group where members = cast(:m as bigint[]) and status = 'refused'"),
-                               {"m": members}).scalar()
-        if decided is not None:
-            raise RefusedSet(f"the same member set was refused as group {decided}")
+        for r in conn.execute(text("select id, members from product_group where status = 'refused'")):
+            if set(resolve.canonical(list(r.members), conn)) == set(members):
+                raise RefusedSet(f"the same member set was refused as group {r.id}")
         if method == "rules":
             overlap = _decided_overlap(conn, members)
             if overlap:
@@ -346,10 +349,13 @@ def decide(group_id: int, verdict: str, by: str, note: str | None = None) -> dic
             raise LookupError(f"product_group {group_id} not found")
         # Member products lock in id order BEFORE the group row — every writer's order — or a
         # decide holding the group row and waiting on a product deadlocks a match that holds
-        # that product and touches the group (o-rv204#4). Members can shift between the first
-        # read and the lock, so they are re-read under it.
+        # that product and touches the group (o-rv204#4). Named and resolved ids lock in ONE
+        # statement: a merge survivor can be a lower id than every named member, and taking it
+        # after the group lock is the same inversion (o-rv204 r2#4). Members are re-resolved
+        # under the lock, since they cannot merge while their locks are held.
+        resolved = set(resolve.canonical(list(row.members), conn))
         conn.execute(text("select id from product where id = any(cast(:m as bigint[])) "
-                          "order by id for update"), {"m": list(row.members)})
+                          "order by id for update"), {"m": sorted(set(row.members) | resolved)})
         row = conn.execute(text("select status, method, members from product_group where id = :g for update"),
                            {"g": group_id}).first()
         if row.status != "pending":

@@ -1207,7 +1207,7 @@ erDiagram
     }
 ```
 
-Twenty-seven Alembic migrations make this schema:
+Twenty-eight Alembic migrations make this schema:
 
 - `0001` enables `pg_trgm` and creates `food`, `observation` and `fetch_run`
   (`alembic/versions/0001_initial_schema.py:16`). Its `food_value` view was the first resolver.
