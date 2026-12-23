@@ -1,0 +1,374 @@
+"""`./dev clean` must never remove what still holds work, and a dry run must remove nothing.
+
+The pure verdicts are proven on facts; the whole command is proven on a real repository in a
+temp directory, because "would it remove a dirty tree" is a question about git, not about a
+function's arguments. The retire steps are the target worktree's own commands, so the 'done'
+worktree carries stub `dev`, `scripts/db.sh` and `scripts/dev_env.py` that record what ran.
+"""
+
+import importlib.util
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+spec = importlib.util.spec_from_file_location(
+    "dev_clean", Path(__file__).parents[1] / "scripts" / "dev_clean.py"
+)
+dev_clean = importlib.util.module_from_spec(spec)
+sys.modules["dev_clean"] = dev_clean  # @dataclass resolves its __module__ through sys.modules
+spec.loader.exec_module(dev_clean)
+
+DONE = dev_clean.Facts(blocker=None, exists=True, procs=[], merged="on origin/main", unpushed=0)
+
+
+class TestVerdict:
+    """Every keep reason the issue names, and that an unanswerable question is a KEEP."""
+
+    def test_a_merged_clean_pushed_idle_worktree_is_stale(self):
+        assert dev_clean.verdict(DONE) == (True, "on origin/main")
+
+    def test_blockers_keep(self):
+        for b in ("it is the main worktree", "you are standing in it",
+                  "its .git file is gone", "it has 1 uncommitted change",
+                  "its git status could not be read"):
+            f = dev_clean.Facts(**{**DONE.__dict__, "blocker": b})
+            assert dev_clean.verdict(f) == (False, b)
+
+    def test_a_live_process_keeps_it(self):
+        f = dev_clean.Facts(**{**DONE.__dict__, "procs": ["pid 7 claude"]})
+        assert dev_clean.verdict(f) == (False, "live process: pid 7 claude")
+
+    def test_unpushed_commits_keep_it_even_when_merged(self):
+        f = dev_clean.Facts(**{**DONE.__dict__, "unpushed": 2})
+        assert dev_clean.verdict(f) == (False, "2 unpushed commit(s)")
+
+    def test_an_unmerged_worktree_is_kept(self):
+        f = dev_clean.Facts(**{**DONE.__dict__, "merged": None})
+        assert dev_clean.verdict(f) == (False, "unmerged")
+
+    def test_a_question_git_could_not_answer_keeps_it(self):
+        f = dev_clean.Facts(**{**DONE.__dict__, "procs": None})
+        assert dev_clean.verdict(f)[0] is False
+        f = dev_clean.Facts(**{**DONE.__dict__, "unpushed": None})
+        assert dev_clean.verdict(f)[0] is False
+
+    def test_a_gone_directory_is_stale_whatever_else(self):
+        f = dev_clean.Facts(blocker=None, exists=False, procs=None, merged=None, unpushed=None)
+        assert dev_clean.verdict(f) == (True, "directory gone")
+
+
+class TestSlotDatabases:
+    def test_is_slot_db(self):
+        assert dev_clean.is_slot_db("fooddb_dv_207")
+        assert dev_clean.is_slot_db("fooddb_dv_207__test")
+        for other in ("fooddb", "fooddb__gate_1", "fooddb__test", "fooddb_",
+                      "postgres", "eait_fix"):
+            assert not dev_clean.is_slot_db(other), other
+
+    def test_orphans_are_slot_databases_no_worktree_names(self):
+        candidates = ["fooddb", "fooddb_a", "fooddb_a__test", "fooddb_b__test", "fooddb__gate_x"]
+        live = {"fooddb_a", "fooddb_a__test"}
+        assert dev_clean.orphan_dbs(candidates, live) == ["fooddb_b__test"]
+
+
+class TestRetirePlan:
+    main = Path("/repo/main")
+
+    def test_a_gone_tree_needs_only_its_entry_cleared(self):
+        steps = dev_clean.retire_plan(Path("/repo/gone"), self.main, exists=False)
+        assert [s.cmd for s in steps] == [
+            ["git", "worktree", "remove", "--force", "/repo/gone"]]
+        assert steps[0].cwd == self.main
+
+    def test_steps_are_the_worktrees_own_commands(self, tmp_path):
+        wt = tmp_path / "wt"
+        (wt / ".dev").mkdir(parents=True)
+        (wt / "scripts").mkdir()
+        (wt / "dev").touch()
+        (wt / "scripts" / "db.sh").touch()
+        (wt / "scripts" / "dev_env.py").touch()
+        (wt / ".env.worktree").write_text(
+            "FOODDB_DB_NAME=fooddb_x\nFOODDB_TEST_DB_NAME=fooddb_x__test\n")
+        steps = dev_clean.retire_plan(wt, self.main, exists=True)
+        assert [(s.label, s.cmd, s.cwd) for s in steps] == [
+            ("stop the stack", [str(wt / "dev"), "down"], wt),
+            ("drop the databases fooddb_x and fooddb_x__test",
+             ["sh", "scripts/db.sh", "drop", "--yes"], wt),
+            ("remove its env files",
+             ["uv", "run", "--no-project", "python", "scripts/dev_env.py", "clean"], wt),
+            ("remove the worktree", ["git", "worktree", "remove", str(wt)], self.main),
+        ]
+
+    def test_no_env_file_means_no_drop_step_never_a_default(self, tmp_path):
+        wt = tmp_path / "wt"
+        (wt / "scripts").mkdir(parents=True)
+        (wt / "scripts" / "db.sh").touch()
+        steps = dev_clean.retire_plan(wt, self.main, exists=True)
+        assert not any("drop" in s.label for s in steps)
+
+
+class TestBranches:
+    def test_merged_reasons(self):
+        checked = {"main": "/repo/main", "wt": "/repo/wt"}
+        assert dev_clean.branch_reason("main", "a1", checked, True, False, None) is None
+        assert dev_clean.branch_reason("wt", "a1", checked, True, False, None) is None
+        assert dev_clean.branch_reason("b", "a1", {}, True, False, None) == "tip is on origin/main"
+        assert dev_clean.branch_reason("b", "a1", {}, False, True, None) == \
+            "every commit is in origin/main"
+        assert dev_clean.branch_reason("b", "a1", {}, False, False, 7) == \
+            "PR #7 merged at this tip"
+        assert dev_clean.branch_reason("b", "a1", {}, False, False, None) is None
+
+
+class TestLeftoverProcesses:
+    def test_only_ours_and_only_in_gone_roots(self):
+        procs = [
+            (1, "fooddb serve", "/repo/main"),                       # live root
+            (2, "/repo/gone/.venv/bin/fooddb worker", "/repo/gone"), # gone, ours
+            (3, "vim x.py", "/repo/gone"),                           # gone, not ours
+            (4, "fooddb worker", "/other/place"),                    # not this repo's tree
+        ]
+        gone = ["/repo/gone"]
+        assert dev_clean.leftover_pids(procs, gone) == [
+            (2, "fooddb worker rooted in retired worktree /repo/gone")]
+
+
+def make_repo(root: Path) -> tuple[Path, Path]:
+    """A real repository: main, a merged-and-clean worktree with the stub commands retire
+    runs, a git-listed tree whose directory is gone, a dirty one and an unmerged one, and
+    a `dumps/` in main holding old dumps, a half download and a stale match dir.
+    The real `dev_clean.py`/`dev_env.py` are committed into it — a checkout's scripts act
+    on their own repo, so the copy under test is the temp repo's own."""
+
+    def git(cwd, *args):
+        r = subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+            cwd=cwd, capture_output=True, text=True)
+        assert r.returncode == 0, f"git {args}: {r.stderr}"
+        return r.stdout
+
+    marker = root / "marker.log"
+    git(root, "init", "-q", "--bare", "-b", "main", "origin.git")
+    git(root, "clone", "-q", "origin.git", "main")
+    main = root / "main"
+    scripts = Path(__file__).parents[1] / "scripts"
+    (main / "scripts").mkdir()
+    for f in ("dev_clean.py", "dev_env.py"):
+        shutil.copy(scripts / f, main / "scripts" / f)
+    (main / ".gitignore").write_text(".venv/\n.dev/\n.env.worktree\n.fooddb-slot\ndumps/\n")
+    (main / "a").write_text("a\n")
+    # The dumps dir: four days of ODbL dumps (the app keeps the newest 3), a half-written
+    # `.part`, a file a hand download left, and a match-work dir a killed run abandoned.
+    dumps = main / "dumps"
+    (dumps / "match-work" / "fooddb-match-dead99").mkdir(parents=True)
+    for i, day in enumerate(("2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04")):
+        (dumps / f"fooddb-off-odbl-{day}.json").write_text("{}")
+        (dumps / f"fooddb-off-odbl-{day}.ndjson.gz").write_bytes(b"x" * (i + 1))
+    (dumps / "fooddb-off-odbl-2026-01-05.ndjson.gz.part").write_text("half")
+    (dumps / "off-products-hand-download.json.gz").write_text("big")
+    git(main, "add", "-A")
+    git(main, "commit", "-qm", "a")
+    git(main, "push", "-q", "origin", "main")
+
+    # A merged, clean, idle worktree carrying the stub commands retire runs.
+    git(main, "worktree", "add", "-q", "-b", "done", str(root / "done"))
+    done = root / "done"
+    (done / "dev").write_text(
+        f'#!/bin/sh\n[ "$1" = down ] && echo down >> "{marker}"\n')
+    (done / "dev").chmod(0o755)
+    (done / "scripts" / "db.sh").write_text(
+        f'#!/bin/sh\n[ "$1" = drop ] && echo "db $*" >> "{marker}"\n')
+    (done / "scripts" / "dev_env.py").write_text(
+        "import os, sys\n"
+        "if 'clean' in sys.argv:\n"
+        "    for f in ('.env.worktree', '.fooddb-slot'):\n"
+        "        try: os.unlink(f)\n"
+        "        except OSError: pass\n")
+    git(done, "add", "-A")
+    git(done, "commit", "-qm", "stubs")
+    git(done, "push", "-q", "origin", "done")
+    # Merged for real: `-s ours` keeps main's content (its real scripts) while done's tip
+    # becomes main's ancestor — the same verdict a squash merge leaves.
+    git(main, "merge", "-q", "-s", "ours", "done", "-m", "merge done")
+    git(main, "push", "-q", "origin", "main")
+    (done / ".dev").mkdir()
+    (done / ".env.worktree").write_text(
+        "FOODDB_DB_NAME=fooddb_done\nFOODDB_TEST_DB_NAME=fooddb_done__test\n")
+    (done / ".fooddb-slot").write_text("1\n")
+
+    # A worktree git lists whose directory is gone.
+    git(main, "worktree", "add", "-q", "-b", "ghost", str(root / "ghost"))
+    shutil.rmtree(root / "ghost")
+
+    # Merged but dirty: work that exists nowhere else.
+    git(main, "worktree", "add", "-q", "-b", "dirty", str(root / "dirty"))
+    (root / "dirty" / "new").write_text("unsaved\n")
+
+    # Pushed but never merged.
+    git(main, "worktree", "add", "-q", "-b", "unmerged", str(root / "unmerged"))
+    (root / "unmerged" / "b").write_text("b\n")
+    git(root / "unmerged", "add", "b")
+    git(root / "unmerged", "commit", "-qm", "b")
+    git(root / "unmerged", "push", "-q", "origin", "unmerged")
+
+    # A merged local branch checked out nowhere.
+    git(main, "branch", "merged-branch")
+    # And an unmerged one.
+    git(main, "branch", "unmerged-branch", "unmerged")
+
+    return root, marker
+
+
+@pytest.fixture(scope="module")
+def repo(tmp_path_factory):
+    return make_repo(tmp_path_factory.mktemp("dev-clean").resolve())
+
+
+@pytest.fixture()
+def fresh_repo(tmp_path):
+    """A repo of its own, for tests that apply: the module fixture is shared read-mostly."""
+    return make_repo(tmp_path.resolve())
+
+
+def clean(root, *args):
+    script = root / "main" / "scripts" / "dev_clean.py"
+    env = {**os.environ, "FOODDB_CLEAN_NO_MACHINE": "1"}
+    r = subprocess.run([sys.executable, str(script), *args], cwd=root / "main",
+                       capture_output=True, text=True, env=env)
+    return r.returncode, r.stdout + r.stderr
+
+
+class TestOnARealRepository:
+    """The verdict on real git objects, and that a dry run removes nothing."""
+
+    def test_dry_run_removes_nothing(self, repo):
+        root, marker = repo
+        code, out = clean(root)
+        assert code == 0
+        assert f"KEEP  {root}/main" in out and "it is the main worktree" in out
+        assert f"STALE {root}/done" in out
+        assert f"STALE {root}/ghost" in out and "directory gone" in out
+        assert f"KEEP  {root}/dirty" in out and "uncommitted change" in out
+        assert f"KEEP  {root}/unmerged" in out and "unmerged" in out
+        assert "DELETE branch merged-branch" in out
+        assert "KEEP  branch unmerged-branch" in out
+        # The dumps dir: the oldest dump pair, the half download, the hand file and the
+        # stale match dir go; the newest three days do not.
+        assert re.search(r"RM +.*2026-01-01\.json  ", out)
+        assert "half-written download" in out
+        assert "hand download" in out
+        assert "stale match work dir" in out
+        for day in ("2026-01-02", "2026-01-03", "2026-01-04"):
+            assert not re.search(rf"RM +.*{day}", out), day
+        # A dry run prints the commands it would run.
+        assert "→ git" in out and "worktree" in out
+        assert "dry run" in out
+        assert not marker.exists()
+        for name in ("done", "dirty", "unmerged"):
+            assert (root / name).is_dir(), name
+        assert (root / "done" / ".env.worktree").exists()
+        # A second dry run sees the same world — nothing ran, nothing was spent.
+        assert clean(root)[0] == 0
+
+    def test_apply(self, fresh_repo):
+        root, marker = fresh_repo
+        code, out = clean(root, "--yes")
+        assert code == 0, out
+        assert not (root / "done").exists()
+        entries = marker.read_text()
+        assert "down" in entries and "db drop --yes" in entries
+        assert "✓ done: remove the worktree" in out
+        assert "✓ ghost" in out
+        assert (root / "dirty" / "new").exists()
+        assert (root / "unmerged").is_dir()
+        # Its branch went with it; the unmerged one stays.
+        heads = subprocess.run(["git", "-C", str(root / "main"), "branch", "--format=%(refname:short)"],
+                               capture_output=True, text=True).stdout.split()
+        assert {"done", "ghost", "merged-branch"}.isdisjoint(heads)
+        assert {"unmerged", "unmerged-branch", "dirty", "main"} <= set(heads)
+        # The dumps sweep: stale pieces gone, the newest three days kept.
+        dumps = root / "main" / "dumps"
+        for day in ("2026-01-02", "2026-01-03", "2026-01-04"):
+            assert (dumps / f"fooddb-off-odbl-{day}.json").exists(), day
+            assert (dumps / f"fooddb-off-odbl-{day}.ndjson.gz").exists(), day
+        for gone in ("fooddb-off-odbl-2026-01-01.json",
+                     "fooddb-off-odbl-2026-01-01.ndjson.gz",
+                     "fooddb-off-odbl-2026-01-05.ndjson.gz.part",
+                     "off-products-hand-download.json.gz",
+                     "match-work/fooddb-match-dead99"):
+            assert not (dumps / gone).exists(), gone
+
+    def test_unknown_argument_is_a_usage_error(self, repo):
+        root, _ = repo
+        code, out = clean(root, "--bogus")
+        assert code == 2 and "usage" in out
+
+    def test_retire_hook_refuses_a_dirty_tree_and_forces_on_decision(self, repo):
+        root, _ = repo
+        dirty = root / "dirty"
+        code, out = clean(root, "retire", str(dirty))
+        assert code == 1 and "uncommitted" in out
+        assert dirty.is_dir()
+        code, out = clean(root, "retire", str(dirty), "--decide=keep")
+        assert code == 0 and dirty.is_dir()
+        code, out = clean(root, "retire", str(dirty), "--force")
+        assert code == 0, out
+        assert not dirty.exists()
+
+
+def in_pty(root, answer: bytes) -> tuple[int, str]:
+    """`./dev clean` on a real terminal: it must show the plan, ask, and act on the answer."""
+    import pty
+    import select
+    script = root / "main" / "scripts" / "dev_clean.py"
+    env = {**os.environ, "FOODDB_CLEAN_NO_MACHINE": "1"}
+    master, slave = pty.openpty()
+    p = subprocess.Popen([sys.executable, str(script)], cwd=root / "main",
+                         stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
+    os.close(slave)
+    buf, sent = b"", False
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        if not sent and b"apply all of it?" in buf:
+            os.write(master, answer)
+            sent = True
+        if p.poll() is not None:
+            break
+        r, _, _ = select.select([master], [], [], 2)
+        if r:
+            try:
+                buf += os.read(master, 65536)
+            except OSError:
+                break
+    p.wait(timeout=30)
+    try:
+        while chunk := os.read(master, 65536):
+            buf += chunk
+    except OSError:
+        pass
+    os.close(master)
+    return p.returncode, buf.decode(errors="replace")
+
+
+class TestInteractive:
+    def test_terminal_asks_and_yes_applies(self, fresh_repo):
+        root, _ = fresh_repo
+        code, out = in_pty(root, b"y\n")
+        assert "apply all of it?" in out
+        assert code == 0, out
+        assert "✓ done: remove the worktree" in out
+        assert not (root / "done").exists()
+
+    def test_terminal_asks_and_no_removes_nothing(self, fresh_repo):
+        root, marker = fresh_repo
+        code, out = in_pty(root, b"n\n")
+        assert code == 0 and "nothing removed" in out
+        assert (root / "done").is_dir()
+        assert not marker.exists()
