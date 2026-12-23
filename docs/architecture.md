@@ -1207,7 +1207,7 @@ erDiagram
     }
 ```
 
-Twenty-eight Alembic migrations make this schema:
+Thirty Alembic migrations make this schema:
 
 - `0001` enables `pg_trgm` and creates `food`, `observation` and `fetch_run`
   (`alembic/versions/0001_initial_schema.py:16`). Its `food_value` view was the first resolver.
@@ -1253,9 +1253,12 @@ Twenty-eight Alembic migrations make this schema:
   (`alembic/versions/0026_selfhost_keys.py`).
 - `0027` adds `product_group`, `product.group_id` and the `group`/`ungroup` `merge_log` kinds
   (`alembic/versions/0027_product_groups.py`). Downgrading deletes the `group`/`ungroup` log rows.
-- `0028` adds the `reverted` group status — the job's own undo, which decides nothing, unlike a
+- `0029` adds covering partial indexes on the pending `observation` rows for the pending list's
+  dropdown lookups and default sort (`alembic/versions/0029_pending_lookup_indexes.py`). Built
+  `concurrently`; each create first drops `if exists`, so a rerun after a cancelled build recovers.
+- `0030` adds the `reverted` group status — the job's own undo, which decides nothing, unlike a
   human's `undone` — and a partial index on decided member sets
-  (`alembic/versions/0028_group_reverted.py`).
+  (`alembic/versions/0030_group_reverted.py`).
 
 `observation` has no unique key. The comparison in `_observations` makes a re-run idempotent.
 The index `observation_latest_idx` serves the "newest per record and nutrient" queries.
