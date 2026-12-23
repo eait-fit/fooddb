@@ -256,3 +256,27 @@ def test_sync_end_to_end(tmp_path, monkeypatch):
     stats = groups.sync()
     assert stats["skipped_decided"] == 1 and stats["new"] == 0
     assert group_rows("select * from product_group where status='accepted'") == []
+
+
+def test_search_folds_a_group_to_one_entry_but_barcode_stays_exact():
+    from fooddb import groups, ingest, search
+
+    vals = {"ENERC_KCAL": 200.0, "PROCNT": 5.0, "FAT": 10.0, "CHOCDF": 20.0, "NA": 500.0}
+    ingest.run("t", "r1", [
+        rec(id="off:g1", name="Hummus classic", brand="ACME", gtin14="00012345678905", values=vals),
+        rec(id="off:g2", name="ACME Hummus Classic", brand="acme", values=vals),
+        rec(id="off:g3", name="Hummus natural", brand="acme", values=vals),
+    ])
+    with engine().connect() as conn:
+        pids = dict(conn.execute(text("select id, product_id from food")).all())
+    before = search.by_name("hummus")
+    assert len(before) == 3
+    groups.create([pids["off:g1"], pids["off:g2"]], "rules", by="t")
+    after = search.by_name("hummus")
+    assert len(after) == 2
+    folded = next(i for i in after if set(i["records"]) & {"off:g1", "off:g2"})
+    other = next(i for i in after if i is not folded)
+    assert other["records"] == ["off:g3"]
+    # the member's own barcode still lands on its own product
+    found = search.by_barcode("00012345678905")
+    assert len(found) == 1 and found[0]["records"] == ["off:g1"]

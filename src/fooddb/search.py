@@ -5,7 +5,7 @@ from sqlalchemy import ColumnElement, Select, and_, case, false, func, literal, 
 from sqlalchemy.dialects.postgresql import distinct_on
 
 from fooddb import countries, resolve, stems, synonyms
-from fooddb.db import engine, food, food_name, observation
+from fooddb.db import engine, food, food_name, observation, product
 
 CANDIDATES = 20  # name rows ranked per result row before the visibility check
 
@@ -55,6 +55,18 @@ def _rank(cc: str | None) -> ColumnElement[int]:
     return case({s: i for i, s in enumerate(sources)} | {"off": sold_there}, value=food.c.source, else_=n + 1)
 
 
+def _folded(top) -> Select:
+    """One entry per group (#202): products sharing a `group_id` collapse to their best-scored
+    member — the one that best matched the query names the group in results. An ungrouped product
+    folds by its own id, so `coalesce(group_id, -id)` never meets a real group id (positive).
+    The barcode and record paths never fold: an exact barcode is its own product."""
+    gkey = func.coalesce(product.c.group_id, -product.c.id)
+    return (select(top.c.product_id, top.c.sim, top.c.pen, top.c.rk, top.c.len)
+            .join(product, product.c.id == top.c.product_id)
+            .ext(distinct_on(gkey))
+            .order_by(gkey, top.c.sim.desc(), top.c.pen, top.c.rk, top.c.len)).cte("folded")
+
+
 def by_name(q: str, include: str | None = None, limit: int = 20, country: str | None = None) -> list[dict]:
     # Word similarity: a short query against a long name ("beans" in "Beans, snap, green, raw"), over each
     # record's name and its names in other languages (`food_name`: "Vollkornbrot" finds BLS's wholemeal bread).
@@ -93,8 +105,10 @@ def by_name(q: str, include: str | None = None, limit: int = 20, country: str | 
            .select_from(cand.join(food, food.c.id == cand.c.id)).where(_visible())
            .ext(distinct_on(food.c.product_id))
            .order_by(food.c.product_id, cand.c.sim.desc(), cand.c.pen, cand.c.rk, cand.c.len)).cte("top")
+    folded = _folded(top)
     items = resolve.products(_pids(
-        select(top.c.product_id).order_by(top.c.sim.desc(), top.c.pen, top.c.rk, top.c.len).limit(limit)
+        select(folded.c.product_id)
+        .order_by(folded.c.sim.desc(), folded.c.pen, folded.c.rk, folded.c.len).limit(limit)
     ), include)
     # Inflection and compounds (#161): a query the trigram path could not reach at all tries
     # again on word stems — the same ranking, only ever adding answers, never moving them.
@@ -124,8 +138,10 @@ def _by_stems(q, include, limit, cc, rk, layer, variants) -> list[dict]:
            .select_from(cand.join(food, food.c.id == cand.c.id)).where(_visible())
            .ext(distinct_on(food.c.product_id))
            .order_by(food.c.product_id, cand.c.sim.desc(), cand.c.pen, cand.c.rk, cand.c.len)).cte("top")
+    folded = _folded(top)
     return resolve.products(_pids(
-        select(top.c.product_id).order_by(top.c.sim.desc(), top.c.pen, top.c.rk, top.c.len).limit(limit)
+        select(folded.c.product_id)
+        .order_by(folded.c.sim.desc(), folded.c.pen, folded.c.rk, folded.c.len).limit(limit)
     ), include)
 
 
