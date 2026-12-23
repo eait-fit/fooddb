@@ -19,13 +19,15 @@ def upgrade() -> None:
     op.drop_constraint("product_group_status", "product_group")
     op.create_check_constraint("product_group_status", "product_group",
                                "status in ('accepted','pending','refused','undone','reverted')")
-    op.create_index("product_group_decided_members_idx", "product_group", ["members"],
+    # A partial index on id: a btree on the array itself cannot index members past ~700 ids
+    # and cannot serve && anyway — decided rows are few, the status filter is what helps.
+    op.create_index("product_group_decided_idx", "product_group", ["id"],
                     postgresql_where=sa.text("status in ('refused','undone')"))
 
 
 def downgrade() -> None:
     op.execute("update product_group set status = 'undone' where status = 'reverted'")
-    op.drop_index("product_group_decided_members_idx", "product_group")
+    op.drop_index("product_group_decided_idx", "product_group")
     op.drop_constraint("product_group_status", "product_group")
     op.create_check_constraint("product_group_status", "product_group",
                                "status in ('accepted','pending','refused','undone')")
