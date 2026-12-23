@@ -71,6 +71,16 @@ class TestSlotDatabases:
                       "postgres", "eait_fix"):
             assert not dev_clean.is_slot_db(other), other
 
+    def test_db_verdict_keeps_hand_made_rows(self):
+        ok, why = dev_clean.db_verdict("fooddb_a", 1, {"merge_log": 2, "cannot_link": 0, "food_name": 0})
+        assert not ok and "hand-made rows" in why and "merge_log: 2" in why
+        ok, why = dev_clean.db_verdict("fooddb_a", 1, None)
+        assert not ok and "could not be read" in why
+        ok, why = dev_clean.db_verdict("fooddb_a", 1, {"merge_log": 0, "cannot_link": 0, "food_name": 0})
+        assert ok and "empty" in why
+        ok, why = dev_clean.db_verdict("fooddb_a__test", 1, None)
+        assert ok and "test database" in why
+
     def test_orphans_are_slot_databases_no_worktree_names(self):
         candidates = ["fooddb", "fooddb_a", "fooddb_a__test", "fooddb_b__test", "fooddb__gate_x"]
         live = {"fooddb_a", "fooddb_a__test"}

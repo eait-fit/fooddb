@@ -178,6 +178,50 @@ def orphan_dbs(candidates: list[str], live: set[str]) -> list[str]:
     return [d for d in candidates if is_slot_db(d) and d not in live]
 
 
+# The tables a person can write: merges decided by a reviewer (`by` is set), link refusals,
+# names that did not come out of the `mt` pipeline. Fetched data, automatic merges and
+# dev-stack rows (accounts, keys, admin audit) are regenerable or routine — not this check.
+HAND_TABLES = {
+    "merge_log": '"by" is not null',
+    "cannot_link": "true",
+    "food_name": "origin <> 'mt'",
+}
+
+
+def db_human_rows(db: str) -> dict[str, int] | None:
+    """Hand-made row counts per table, or None when the database cannot be asked.
+    A table the schema predates counts -1; only tables that exist are counted, because a
+    `from missing_table` fails at parse time even behind a guard."""
+    psql = ["docker", "exec", "-i", PG_CONTAINER, "psql", "-XqtA", "-U", "fooddb", "-d", db]
+    names = "union all ".join(f"select '{t}'" for t in HAND_TABLES)
+    out = sh([*psql, "-c",
+              f"select t, to_regclass(t) is not null from ({names}) v(t)"], cwd=ROOT)
+    if out is None:
+        return None
+    present = {l.split("|")[0] for l in out.splitlines() if l.endswith("|t")}
+    cols = " union all ".join(
+        f"select '{t}', count(*) from {t} where {HAND_TABLES[t]}" for t in present)
+    out = sh([*psql, "-c", cols or "select 1 where false"], cwd=ROOT)
+    if out is None:
+        return None
+    rows = {l.split("|")[0]: int(l.split("|")[1]) for l in out.splitlines() if "|" in l}
+    return {t: rows.get(t, -1) for t in HAND_TABLES}
+
+
+def db_verdict(name: str, nbytes: int, human: dict[str, int] | None) -> tuple[bool, str]:
+    """(droppable, reason) for an orphan slot database. A dev database that could hold
+    hand-made work is a KEEP — the size is shown either way."""
+    if name.endswith("__test"):
+        return True, "no worktree names it; a test database"
+    if human is None:
+        return False, "no worktree names it, but its tables could not be read — keeping it"
+    made = [f"{t}: {n}" for t, n in human.items() if n > 0]
+    if made:
+        return False, ("no worktree names it, but it holds hand-made rows "
+                       f"({', '.join(made)}) — keeping it")
+    return True, "no worktree names it; merge decisions, link refusals and approved names are empty"
+
+
 # ── Branches (pure) ──────────────────────────────────────────────────────────
 
 def branch_reason(name: str, tip: str, checked_out: dict[str, str],
@@ -470,13 +514,15 @@ def plan_rest(survivors: list[tuple[Path, str]], gone_roots: list[str], facts: d
             for name, nbytes in sorted(dbs.items()):
                 if not is_slot_db(name) or name in live:
                     continue
+                droppable, reason = db_verdict(name, nbytes, db_human_rows(name))
+                verb = "DROP  " if droppable else "KEEP  "
                 db_acts.append(Action(
-                    f"DROP   database {name}  no worktree names it  [{size(nbytes // 1024)}]",
-                    nbytes // 1024,
+                    f"{verb} database {name}  {reason}  [{size(nbytes // 1024)}]",
+                    nbytes // 1024 if droppable else None,
                     [Step(f"drop database {name}",
                           ["docker", "exec", "-i", PG_CONTAINER, "psql", "-XqtA", "-U", "fooddb",
                            "-d", "postgres", "-c", f'drop database "{name}" with (force)'],
-                          main)]))
+                          main)] if droppable else []))
     sections.append(("databases", db_acts))
 
     # Leftover dev servers: proved ours by the needle and a cwd under a now-gone worktree.
