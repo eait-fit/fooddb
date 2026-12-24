@@ -444,8 +444,8 @@ def test_search_without_off_reads_names_through_the_core_index(monkeypatch):
     from fooddb.db import engine
 
     ingest.run("t", "r1", [rec(id="fdc:2", name="Apple pie")])
-    seen, run = [], search._pids
-    monkeypatch.setattr(search, "_pids", lambda stmt: seen.append(stmt) or run(stmt))
+    seen, run = [], search._rows
+    monkeypatch.setattr(search, "_rows", lambda stmt: seen.append(stmt) or run(stmt))
     search.by_name("apple")
     sql = str(seen[0].compile(engine(), compile_kwargs={"literal_binds": True}))
     with engine().connect() as conn:

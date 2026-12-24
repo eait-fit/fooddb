@@ -849,7 +849,7 @@ def test_search_page_stays_full_with_a_group_bigger_than_the_cut():
     fold retries on a deeper cut until the page fills."""
     from fooddb import groups, ingest, search
 
-    members = 70  # > limit * CANDIDATES at limit=3
+    members = 130  # > 2 * limit * CANDIDATES at limit=3: two deepenings still do not hold it
     ingest.run("t", "r1", [rec(id=f"off:k{i:03}", name="Tomato ketchup", brand="HEINZ")
                            for i in range(members)]
                         + [rec(id=f"off:u{i}", name=f"Tomato ketchup {i}", brand="BETA")
@@ -895,3 +895,39 @@ def test_country_picks_the_group_entry():
     tied = min(pids, key=pids.get)  # no country: the lower product id names the group
     assert search.by_name("tomato ketchup")[0]["records"] == [tied]
     assert search.by_name("tomato ketchup", country="de")[0]["records"] == ["bls:k1"]
+
+
+def test_search_group_entry_is_stable_when_ties_exceed_the_cut():
+    """o-rv205 r2: the cut breaks ties on product_id like _folded does — record ids run
+    opposite to product ids here (z-products were ingested first), and the group's entry
+    still does not move with `limit`."""
+    from fooddb import groups, ingest, search
+
+    ingest.run("t", "r1", [rec(id=f"off:z{i:02}", name="Tie group") for i in range(38)])
+    ingest.run("t", "r2", [rec(id=f"off:a{i:02}", name="Tie group") for i in range(38)])
+    with engine().connect() as conn:
+        pids = dict(conn.execute(text("select id, product_id from food")).all())
+    groups.create([pids[f"off:z{i:02}"] for i in range(38)], "rules", by="t")
+    first = {lim: search.by_name("tie group", limit=lim)[0]["records"] for lim in (1, 5, 20)}
+    assert first == {1: ["off:z00"], 5: ["off:z00"], 20: ["off:z00"]}
+
+
+def test_search_a_short_page_runs_one_query_without_a_full_cut():
+    """o-rv205 r2: with no branch filling the cut there is nothing deeper to find —
+    a short page is ONE search, not a retry."""
+    from sqlalchemy import event
+
+    from fooddb import ingest, search
+
+    ingest.run("t", "r1", [rec(id="off:s1", name="Rare hummus"),
+                           rec(id="off:s2", name="Rare hummus, alt")])
+    stmts = []
+    def count(conn, cursor, stmt, params, ctx, many):
+        if "folded" in stmt:
+            stmts.append(stmt)
+    event.listen(engine(), "before_cursor_execute", count)
+    try:
+        assert len(search.by_name("rare hummus", limit=20)) == 2
+    finally:
+        event.remove(engine(), "before_cursor_execute", count)
+    assert len(stmts) == 1

@@ -21,6 +21,11 @@ def _pids(stmt: Select) -> list[int]:
         return list(conn.execute(stmt).scalars())
 
 
+def _rows(stmt: Select) -> list:
+    with engine().connect() as conn:
+        return conn.execute(stmt).all()
+
+
 def _visible() -> ColumnElement[bool]:
     """A record shows when no value of it is accepted-less: some accepted value, or none at all (resolve.VISIBLE)."""
     o = observation.alias("o")
@@ -94,21 +99,23 @@ def by_name(q: str, include: str | None = None, limit: int = 20, country: str | 
     variants = synonyms.expand(q, cc)
     named = food_name.join(food, food.c.id == food_name.c.food_id)
 
-    def best(name, source, variant, cut: int) -> Select:
+    def best(name, source, variant, br: int, cut: int) -> Select:
         # f_unaccent on both sides: the query may carry the marks or lack them, so may the name.
         uq, un = func.f_unaccent(variant), func.f_unaccent(name)
         sim = func.word_similarity(uq, un)
         pen, length = _penalty(name, uq), func.length(name)
-        return (select(food.c.id, sim.label("sim"), pen.label("pen"),
+        return (select(food.c.id, literal(br).label("br"), sim.label("sim"), pen.label("pen"),
                        length.label("len"), rk.label("rk"))
                 .select_from(source).where(layer, uq.op("<%")(un))
-                .order_by(sim.desc(), pen, *([rk] if cc else []), length, food.c.id)
+                .order_by(sim.desc(), pen, *([rk] if cc else []), length,
+                          food.c.product_id, food.c.id)
                 .limit(cut))
 
     def page(cut: int):
-        cand = union_all(*(best(name, source, v, cut) for v in variants
-                           for name, source in ((food.c.name, food),
-                                                (food_name.c.name, named)))).cte("cand")
+        branches = [(v, name, source) for v in variants
+                    for name, source in ((food.c.name, food), (food_name.c.name, named))]
+        cand = union_all(*(best(name, source, v, i, cut)
+                           for i, (v, name, source) in enumerate(branches))).cte("cand")
         # A product orders by its ONE best candidate tuple, (sim, pen, rk, len) in the cut's own order —
         # not three independent aggregates: a deeper cut can add a short name from a record that did not
         # give the best similarity, and max(sim)/min(rk)/min(len) would mix the tuples of two records,
@@ -119,21 +126,21 @@ def by_name(q: str, include: str | None = None, limit: int = 20, country: str | 
                .order_by(food.c.product_id, cand.c.sim.desc(), cand.c.pen, cand.c.rk,
                          cand.c.len)).cte("top")
         folded = _folded(top)
-        pids = _pids(_page(folded, limit))
-        if len(pids) == limit:
-            return pids, limit
-        return pids, _pids(select(func.count(folded.c.product_id)))[0]
+        # One query answers both the page and whether some branch filled its cut — the only case
+        # where a deeper cut can add entries. `cand` is referenced twice in one statement, so
+        # Postgres materializes it once.
+        full = (select(func.count()).select_from(
+            select(literal(1)).select_from(cand)
+            .group_by(cand.c.br).having(func.count() == cut).subquery()).scalar_subquery())
+        rows = _rows(_page(folded, limit).add_columns(full))
+        return [r.product_id for r in rows], bool(rows and rows[0][1])
 
     # A group folds all its members into one entry, so a group larger than the cut can starve the
-    # page: while the page comes back short, deepen the cut until it fills or the folded count
-    # stops growing.
-    pids, total = page(limit * CANDIDATES)
+    # page: while the page comes back short AND a branch filled the cut, retry deeper.
+    pids, full = page(limit * CANDIDATES)
     mult = 2
-    while len(pids) < limit and mult <= 64:
-        pids, n_total = page(limit * CANDIDATES * mult)
-        if n_total <= total:
-            break
-        total = n_total
+    while len(pids) < limit and full and mult <= 64:
+        pids, full = page(limit * CANDIDATES * mult)
         mult *= 2
     items = resolve.products(pids, include)
     # Inflection and compounds (#161): a query the trigram path could not reach at all tries
@@ -146,40 +153,42 @@ def _by_stems(q, include, limit, cc, rk, layer, variants) -> list[dict]:
     once per name index, ranked by the same tuple; "laksefilet" then meets "Laks, filet"."""
     named = food_name.join(food, food.c.id == food_name.c.food_id)
 
-    def best(variant, scored, name, tname, source, cut: int) -> Select:
+    def best(variant, scored, name, tname, source, br: int, cut: int) -> Select:
         uq, un = func.f_unaccent(scored), func.f_unaccent(name)
         sim = func.word_similarity(uq, un)
         pen, length = _penalty(name, uq), func.length(name)
-        return (select(food.c.id, sim.label("sim"), pen.label("pen"),
+        return (select(food.c.id, literal(br).label("br"), sim.label("sim"), pen.label("pen"),
                        length.label("len"), rk.label("rk"))
                 .select_from(source)
                 .where(layer, stems.tsv(tname).op("@@")(stems.tsquery(variant)))
-                .order_by(sim.desc(), pen, *([rk] if cc else []), length, food.c.id)
+                .order_by(sim.desc(), pen, *([rk] if cc else []), length,
+                          food.c.product_id, food.c.id)
                 .limit(cut))
 
     def page(cut: int):
-        cand = union_all(*(best(v, s, n, t, src, cut) for v, s in stems.variants(q, cc, variants)
-                           for n, t, src in ((food.c.name, food, food),
-                                             (food_name.c.name, food_name, named)))).cte("cand")
+        branches = [(v, s, n, t, src) for v, s in stems.variants(q, cc, variants)
+                    for n, t, src in ((food.c.name, food, food),
+                                      (food_name.c.name, food_name, named))]
+        cand = union_all(*(best(v, s, n, t, src, i, cut)
+                           for i, (v, s, n, t, src) in enumerate(branches))).cte("cand")
         top = (select(food.c.product_id, cand.c.sim, cand.c.pen, cand.c.rk, cand.c.len)
                .select_from(cand.join(food, food.c.id == cand.c.id)).where(_visible())
                .ext(distinct_on(food.c.product_id))
                .order_by(food.c.product_id, cand.c.sim.desc(), cand.c.pen, cand.c.rk,
                          cand.c.len)).cte("top")
         folded = _folded(top)
-        pids = _pids(_page(folded, limit))
-        if len(pids) == limit:
-            return pids, limit
-        return pids, _pids(select(func.count(folded.c.product_id)))[0]
+        # The page and the some-branch-filled-its-cut flag in one statement, as in by_name.
+        full = (select(func.count()).select_from(
+            select(literal(1)).select_from(cand)
+            .group_by(cand.c.br).having(func.count() == cut).subquery()).scalar_subquery())
+        rows = _rows(_page(folded, limit).add_columns(full))
+        return [r.product_id for r in rows], bool(rows and rows[0][1])
 
-    # Same group starvation as by_name: a short folded page retries on a deeper cut.
-    pids, total = page(limit * CANDIDATES)
+    # Same group starvation as by_name: retry deeper only while a branch fills the cut.
+    pids, full = page(limit * CANDIDATES)
     mult = 2
-    while len(pids) < limit and mult <= 64:
-        pids, n_total = page(limit * CANDIDATES * mult)
-        if n_total <= total:
-            break
-        total = n_total
+    while len(pids) < limit and full and mult <= 64:
+        pids, full = page(limit * CANDIDATES * mult)
         mult *= 2
     return resolve.products(pids, include)
 
