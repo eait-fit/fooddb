@@ -815,3 +815,83 @@ def test_create_locks_resolved_survivors_with_the_named_members():
     other.close()
     [g] = group_rows("select members from product_group")
     assert g["members"] == [pa, pc]
+
+
+def test_search_ties_keep_id_order_without_groups():
+    """o-rv205 #205: the fold must not move ties — with nothing grouped, ascending product id."""
+    from fooddb import ingest, search
+
+    ingest.run("t", "r1", [rec(id=f"off:t{i:02}", name="Hummus tie", brand=f"B{i}")
+                           for i in range(12)])
+    for limit in (5, 20):
+        got = [e["records"][0] for e in search.by_name("hummus tie", limit=limit)]
+        assert got == sorted(got)
+        assert len(got) == min(limit, 12)
+
+
+def test_search_group_entry_does_not_depend_on_limit():
+    """Tied members fold to the lowest product id, the same at every page size."""
+    from fooddb import groups, ingest, search
+
+    ingest.run("t", "r1", [rec(id=f"off:g{i:02}", name="Hummus entry", brand="ACME")
+                           for i in range(4)]
+                        + [rec(id="off:u0", name="Hummus entry", brand="BETA")])
+    with engine().connect() as conn:
+        pids = dict(conn.execute(text("select id, product_id from food")).all())
+    groups.create([pids[f"off:g{i:02}"] for i in range(4)], "rules", by="t")
+    for limit in (1, 5, 20):
+        first = search.by_name("hummus entry", limit=limit)[0]
+        assert first["records"] == ["off:g00"]
+
+
+def test_search_page_stays_full_with_a_group_bigger_than_the_cut():
+    """o-rv205 #205: a group larger than the candidate cut must not short the page — the
+    fold retries on a deeper cut until the page fills."""
+    from fooddb import groups, ingest, search
+
+    members = 70  # > limit * CANDIDATES at limit=3
+    ingest.run("t", "r1", [rec(id=f"off:k{i:03}", name="Tomato ketchup", brand="HEINZ")
+                           for i in range(members)]
+                        + [rec(id=f"off:u{i}", name=f"Tomato ketchup {i}", brand="BETA")
+                           for i in range(6)])
+    with engine().connect() as conn:
+        pids = dict(conn.execute(text("select id, product_id from food")).all())
+    groups.create([pids[f"off:k{i:03}"] for i in range(members)], "rules", by="t")
+    for limit in (3, 5):
+        entries = search.by_name("tomato ketchup", limit=limit)
+        assert len(entries) == limit
+        assert entries[0]["records"] == ["off:k000"]
+
+
+def test_search_fold_in_the_stems_fallback():
+    """_by_stems folds too: a compound query reaching two grouped members returns one entry."""
+    from fooddb import groups, ingest, search, stems
+
+    stems.reset()  # the compound vocabulary reads live data
+    ingest.run("t", "r1", [rec(id="mat:1", source="matvaretabellen", name="Salmon",
+                               names={"nb": "Laks, filet, rå"}),
+                           rec(id="mat:2", source="matvaretabellen", name="Salmon",
+                               names={"nb": "Laks, filet"}),
+                           rec(id="mat:3", source="matvaretabellen", name="Carrot",
+                               names={"nb": "Gulrot, kokt"})])
+    with engine().connect() as conn:
+        pids = dict(conn.execute(text("select id, product_id from food")).all())
+    groups.create([pids["mat:1"], pids["mat:2"]], "rules", by="t")
+    entries = search.by_name("laksefilet", country="no")
+    assert len(entries) == 1
+    assert entries[0]["records"] in (["mat:1"], ["mat:2"])
+
+
+def test_country_picks_the_group_entry():
+    """Inside a tied group, the member ranked better for the country names the entry."""
+    from fooddb import groups, ingest, search
+
+    ingest.run("t", "r1", [rec(id="fdc:k1", name="Tomato ketchup"),
+                           rec(id="bls:k1", source="bls", licence="CC-BY-4.0",
+                               name="Tomato ketchup")])
+    with engine().connect() as conn:
+        pids = dict(conn.execute(text("select id, product_id from food")).all())
+    groups.create([pids["fdc:k1"], pids["bls:k1"]], "rules", by="t")
+    tied = min(pids, key=pids.get)  # no country: the lower product id names the group
+    assert search.by_name("tomato ketchup")[0]["records"] == [tied]
+    assert search.by_name("tomato ketchup", country="de")[0]["records"] == ["bls:k1"]
