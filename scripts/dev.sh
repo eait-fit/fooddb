@@ -7,6 +7,9 @@
 #   ./dev restart [same flags]       bare: whatever `up` last asked for, including what has crashed
 #   ./dev status                     this worktree
 #   ./dev ls [--plain]               EVERY worktree on this machine, and what each is running
+#   ./dev clean [--yes]              what a clean removes: merged worktrees, their databases
+#                                    and caches — asks on a terminal, a dry run in a pipe;
+#                                    --yes applies
 #   ./dev fetch [off|off-dump|off-images|fdc|table|match|all] [...]   queue work for the worker (`off --max-files 7`,
 #                                    `fdc --dataset sr_legacy`, `table --source ciqual`; `off-dump` = the full
 #                                    ~13 GB OFF dump, streamed, hours; `off-images --limit 50` = OFF photo
@@ -400,6 +403,7 @@ case "${1:-}" in
   restart) shift; cmd_restart "$@" ;;
   status)  cmd_status ;;
   ls)      shift; dev_env ls "$@" ;;
+  clean)   shift; exec uv run --no-project python scripts/dev_clean.py "$@" ;;
   logs)    shift; cmd_logs "$@" ;;
   db)      shift; exec sh scripts/db.sh "$@" ;;
   install) shift; exec sh scripts/install.sh "$@" ;;
