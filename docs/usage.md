@@ -299,7 +299,7 @@ curl -X POST "$API/v1/products/1234/split" -H "Authorization: Bearer $KEY" -H 'c
 The records go back to the product id they had before the merge, so old links to that id work
 again. When the log has no such id, they get a new product. Matching never joins the moved records
 and the remaining records again. The served values follow the split at the next snapshot build.
-Agents call the MCP tool `split_product`. In the admin, open **Merge log** at
+Agents call the MCP tool `split_product`. In the admin, open **Merge & group log** at
 `/admin` and press **Split** on the merge row.
 
 `fooddb match train` estimates the Splink weights on the current data and saves the model to

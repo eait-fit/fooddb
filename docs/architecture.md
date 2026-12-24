@@ -519,7 +519,7 @@ flowchart LR
   queries and the actions, so a page function only renders. All four need the admin login, like every
   other `/admin` page. `/admin/` redirects to **Overview** (`FooddbAdmin.index`, `admin.py:287`).
 - The menu has three sections, set by `category` on each view: **Review** (Review, Pending values,
-  Merge log), **Platform** (Jobs, Requests) and **Customers** (Users, Accounts, Purchases).
+  Merge & group log, Product groups), **Platform** (Jobs, Requests) and **Customers** (Users, Accounts, Purchases).
   `templates/admin.css` lists the sections open, as headings, instead of as dropdowns.
 - The look is Tabler, which SQLAdmin ships, with no JavaScript library and no build step.
   `templates/sqladmin/base.html` extends the original `base.html` (SQLAdmin registers it as
@@ -549,8 +549,10 @@ flowchart LR
 - The model views have a filter panel, search, sortable columns and a page size. **Pending values**
   filters by source, nutrient and basis. The filter lists only values of pending rows
   (`PendingOnly`, `admin.py:52`), because `observation` holds every value ever read, and a `distinct`
-  over it on each page load would scan it all. **Merge log** filters by kind and has a **Split**
-  button on each `merge` row. **Accounts** filters by unlimited and **Purchases** by currency.
+  over it on each page load would scan it all. **Merge & group log** filters by kind and has a **Split**
+  button on each `merge` row. **Product groups** lists the `product_group` rows with their members
+  (name, count, source, country, kcal — one prefetch per page, `admin.py:231`) and offers **Accept**,
+  **Refuse** or **Ungroup** per state. **Accounts** filters by unlimited and **Purchases** by currency.
   Credits and amounts show as `1,200` and `EUR 29.99`.
 - The actions are POST forms: **Run now** for a fetcher or the snapshot (`/admin/jobs/run`),
   **Grant** credits and **Set unlimited** (`/admin/users/{id}/grant` and `/unlimited`), and

@@ -1,6 +1,7 @@
 """SQLAdmin at /admin: the pending review queue with accept and reject actions (also on each row), the Review page with one
 card per food record that has pending values (failed checks explained, all latest values, the photo of a label or brand
-record), and the merge log with a split action. Accounts and purchases are read-only here. Every list has filters, search
+record), the merge & group log with a split action, and the product groups with ungroup / accept / refuse.
+Accounts and purchases are read-only here. Every list has filters, search
 and sortable columns. The menu has three sections: Review, Platform and Customers. `templates/sqladmin/base.html` adds the
 admin's CSS and JS to every page, and `sqladmin/login.html` takes the key.
 The Overview, Jobs, Requests and Users pages (adminpages.py) show the platform and run its few actions. Login takes an
@@ -23,8 +24,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from starlette.concurrency import run_in_threadpool
 
-from fooddb import adminpages, auth, checks, export, ops, resolve, review
-from fooddb.db import account, engine, food, merge_log, observation, purchase
+from fooddb import adminpages, auth, checks, export, groups, ops, resolve, review
+from fooddb.db import account, engine, food, merge_log, observation, product_group, purchase
 from fooddb.labels import photos
 
 
@@ -186,8 +187,8 @@ def split_button(row, attr, request: Request) -> Markup:
 
 
 class MergeLogView(ModelView, model=MergeLog):
-    name = "Merge"
-    name_plural = "Merge log"
+    name = "Log entry"
+    name_plural = "Merge & group log"
     category = "Review"
     icon = "fa-solid fa-code-merge"
     can_create = can_edit = can_delete = False
@@ -196,7 +197,8 @@ class MergeLogView(ModelView, model=MergeLog):
                      "by": "By", "undo": ""}
     column_searchable_list = ["by", "note"]
     column_sortable_list = ["id", "at", "kind", "from_product", "into_product", "probability", "by"]
-    column_filters = [StaticValuesFilter(MergeLog.kind, [("merge", "merge"), ("split", "split")], title="Kind")]
+    column_filters = [StaticValuesFilter(MergeLog.kind, [("merge", "merge"), ("split", "split"),
+                                                       ("group", "group"), ("ungroup", "ungroup")], title="Kind")]
     column_default_sort = ("id", True)
     column_export_exclude_list = ["undo"]
     column_formatters = {MergeLog.at: lambda m, a: when(m.at), MergeLog.food_ids: records, "undo": split_button,
@@ -212,6 +214,187 @@ class MergeLogView(ModelView, model=MergeLog):
             except (LookupError, ValueError):
                 pass  # split meanwhile, or the records moved on: nothing left to undo
         return RedirectResponse(request.url_for("admin:list", identity=self.identity), status_code=302)
+
+
+class ProductGroup(Base):
+    __table__ = product_group
+
+    @property
+    def act(self) -> int:
+        return self.id
+
+
+GROUP_STATUS_WORDS = {"accepted": "found / live", "pending": "waiting", "refused": "refused",
+                      "undone": "undone", "reverted": "rule moved on"}
+
+
+def member_rows(ids: list[int]) -> dict[int, dict]:
+    """One query for the page: every member product's naming record (brand, name, source,
+    markets) and its accepted kcal — what a human needs to judge a group, keyed by product id."""
+    if not ids:
+        return {}
+    from sqlalchemy import text
+    with engine().connect() as conn:
+        rows = conn.execute(text("""
+            select distinct on (f.product_id) f.product_id, f.name, f.brand, f.source, f.markets,
+                   (select o.value_per_100 from observation o
+                    where o.food_id = f.id and o.nutrient = 'ENERC_KCAL' and o.status = 'accepted'
+                    order by o.observed_at desc nulls last limit 1) as kcal
+            from food f where f.product_id = any(:ids)
+            order by f.product_id, (f.layer = 'core') desc, f.fetched_at desc
+        """), {"ids": ids}).mappings().all()
+    return {r["product_id"]: r for r in rows}
+
+
+def _member_info(request: Request) -> dict[int, dict]:
+    return getattr(request.state, "group_members", {})
+
+
+def members_list(row, attr, request: Request) -> Markup:
+    ids = row.members or []
+    p = _member_info(request).get(min(ids, default=None))
+    label = " ".join(x for x in (p["brand"], p["name"]) if x) if p else None
+    shown = label or ", ".join(map(str, ids[:3])) + (f" +{len(ids) - 3}" if len(ids) > 3 else "")
+    return Markup('<span class="members" title="{}">{}</span>').format(", ".join(map(str, ids)), shown)
+
+
+def products_count(row, attr, request: Request) -> int:
+    return len(row.members or [])
+
+
+def members_detail(row, attr, request: Request) -> Markup:
+    from markupsafe import escape
+
+    info, cells = _member_info(request), []
+    for pid in row.members or []:
+        p = info.get(pid)
+        if p is None:
+            cells.append(Markup("<tr><td>#{0}</td><td colspan='4'>—</td></tr>").format(pid))
+            continue
+        name = " ".join(x for x in (p["brand"], p["name"]) if x) or p["source"]
+        where = ", ".join(m.removeprefix("en:") for m in (p["markets"] or ())[:3]) or "—"
+        kcal = f"{p['kcal']:.0f} kcal" if p["kcal"] is not None else "—"
+        cells.append(Markup(
+            "<tr><td>#{0}</td><td>{1}</td><td>{2}</td><td>{3}</td><td>{4}</td></tr>"
+        ).format(pid, escape(name), escape(p["source"] or "—"), escape(where), escape(kcal)))
+    return Markup("<table class='table table-sm'><thead><tr><th></th><th>name</th>"
+                  "<th>source</th><th>country</th><th>kcal / 100</th></tr></thead>"
+                  "<tbody>{}</tbody></table>").format(Markup("").join(cells))
+
+
+def group_buttons(row, attr, request: Request) -> Markup:
+    here = quote(request.url.path + (f"?{request.url.query}" if request.url.query else ""), safe="")
+    link = lambda name, cls, label: Markup('<a class="btn btn-sm {}" href="{}?pks={}&next={}">{}</a>').format(
+        cls, request.url_for(f"admin:action-product-group-{name}"), row.id, here, label)
+    if row.status == "accepted":
+        return link("ungroup", "btn-outline-danger", "Ungroup")
+    if row.status == "pending":
+        return Markup('<span class="row-actions">{} {}</span>').format(
+            link("accept", "btn-success", "Accept"), link("refuse", "btn-outline-danger", "Refuse"))
+    return Markup("")
+
+
+class ProductGroupView(ModelView, model=ProductGroup):
+    """The second list of the review section: the groups the matching rule made ('found'),
+    the proposals still 'waiting' for a decision, and the ones 'refused' or 'undone'."""
+    name = "Product group"
+    name_plural = "Product groups"
+    category = "Review"
+    icon = "fa-solid fa-object-group"
+    can_create = can_edit = can_delete = False
+    column_list = ["id", "method", "status", "members", "products", "created_at", "act"]
+    column_labels = {"created_at": "Found (UTC)", "products": "Products", "act": ""}
+    column_searchable_list = ["method", "note"]
+    column_sortable_list = ["id", "method", "status", "created_at"]
+    column_filters = [StaticValuesFilter(ProductGroup.status, list(GROUP_STATUS_WORDS.items()), title="Status"),
+                      AllUniqueStringValuesFilter(ProductGroup.method)]
+    column_default_sort = ("id", True)
+    column_export_exclude_list = ["act"]
+    column_formatters = {ProductGroup.members: members_list, "products": products_count, "act": group_buttons,
+                         ProductGroup.status: lambda m, a: GROUP_STATUS_WORDS.get(m.status, m.status),
+                         ProductGroup.created_at: lambda m, a: when(m.created_at)}
+    column_formatters_detail = {ProductGroup.members: members_detail,
+                                ProductGroup.status: lambda m, a: GROUP_STATUS_WORDS.get(m.status, m.status)}
+    page_size = 25
+
+    async def list(self, request: Request):
+        pagination = await super().list(request)
+        ids = {m for row in pagination.rows for m in (row.members or [])}
+        request.state.group_members = await run_in_threadpool(member_rows, sorted(ids))
+        return pagination
+
+    async def get_object_for_details(self, request: Request):
+        obj = await super().get_object_for_details(request)
+        if obj is not None:
+            request.state.group_status = obj.status
+            request.state.group_members = await run_in_threadpool(member_rows, obj.members or [])
+        return obj
+
+    def _visible_custom_actions(self, request: Request, in_detail: bool = False) -> dict[str, str]:
+        actions = super()._visible_custom_actions(request, in_detail)
+        if in_detail and (status := getattr(request.state, "group_status", None)) is not None:
+            keep = {"pending": {"accept", "refuse"}, "accepted": {"ungroup"}}.get(status, set())
+            return {slug: label for slug, label in actions.items() if slug in keep}
+        return actions
+
+    @action("ungroup", "Ungroup", "Take the selected groups apart — every member shows on its own again?")
+    async def ungroup(self, request: Request) -> RedirectResponse:
+        done, reasons = 0, {}
+        for pk in filter(None, request.query_params.get("pks", "").split(",")):
+            try:
+                await run_in_threadpool(groups.ungroup, int(pk), request.session["key_name"])
+                done += 1
+            except (LookupError, groups.NotAccepted):
+                reasons["not live any more"] = reasons.get("not live any more", 0) + 1
+            except ValueError:
+                reasons["not a group id"] = reasons.get("not a group id", 0) + 1
+        _flash_result(request, "Ungrouped", done, reasons)
+        return RedirectResponse(back_to(request, str(request.url_for("admin:list", identity=self.identity))),
+                                status_code=302)
+
+    @action("accept", "Accept", "Apply the selected pending groups?")
+    async def accept(self, request: Request) -> RedirectResponse:
+        return await self._decide(request, "accepted", "Accepted")
+
+    @action("refuse", "Refuse", "Never group the selected member sets?")
+    async def refuse(self, request: Request) -> RedirectResponse:
+        return await self._decide(request, "refused", "Refused")
+
+    async def _decide(self, request: Request, verdict: str, verb: str) -> RedirectResponse:
+        done, reasons = 0, {}
+        for pk in filter(None, request.query_params.get("pks", "").split(",")):
+            try:
+                gid = int(pk)
+            except ValueError:
+                reasons["not a group id"] = reasons.get("not a group id", 0) + 1
+                continue
+            try:
+                await run_in_threadpool(groups.decide, gid, verdict, request.session["key_name"])
+                done += 1
+            except groups.CannotLink:
+                reasons["two members cannot link"] = reasons.get("two members cannot link", 0) + 1
+            except groups.AlreadyGrouped:
+                reasons["a member is in a live group"] = reasons.get("a member is in a live group", 0) + 1
+            except groups.RefusedSet:
+                reasons["a human already closed this set"] = reasons.get("a human already closed this set", 0) + 1
+            except (LookupError, groups.NotPending):
+                reasons["no longer waiting"] = reasons.get("no longer waiting", 0) + 1
+            except ValueError:
+                # a merge between proposal and accept left fewer than two live members
+                reasons["its member set went stale"] = reasons.get("its member set went stale", 0) + 1
+        _flash_result(request, verb, done, reasons)
+        return RedirectResponse(back_to(request, str(request.url_for("admin:list", identity=self.identity))),
+                                status_code=302)
+
+
+def _flash_result(request: Request, verb: str, done: int, reasons: dict) -> None:
+    """Say what a group action applied and why the rest did not go through."""
+    if done:
+        Flash.success(request, f"{verb} {done} group{'s' if done != 1 else ''}")
+    if reasons:
+        Flash.warning(request, "Skipped " + ", ".join(f"{n}× {why}" for why, n in reasons.items()))
+    if not done and not reasons:
+        Flash.warning(request, "Nothing to decide: no groups selected")
 
 
 PAGE_SIZE = 25
@@ -347,6 +530,7 @@ def mount(app: FastAPI) -> None:
     admin.add_base_view(ReviewView)
     admin.add_view(PendingView)
     admin.add_view(MergeLogView)
+    admin.add_view(ProductGroupView)
     admin.add_base_view(adminpages.JobsView)
     admin.add_base_view(adminpages.RequestsView)
     admin.add_base_view(adminpages.UsersView)

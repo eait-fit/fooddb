@@ -58,9 +58,12 @@ th[data-sort="desc"]::after { content: " \2193"; opacity: .9; }
 .review-card td, .review-card th { padding-top: .35rem; padding-bottom: .35rem; }
 .row-actions { white-space: nowrap; }
 .clip { display: inline-block; max-width: 9rem; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.members { white-space: normal; display: inline-block; max-width: 12rem; }
 .table-responsive .table.text-nowrap > :not(caption) > * > * { padding-left: .5rem; padding-right: .5rem; }
 .row-actions .btn { padding: .1rem .45rem; }
 @media (max-width: 767.98px) {
   .card .table { display: block; overflow-x: auto; }
   code { overflow-wrap: anywhere; }
+  .d-flex:has(> .filter-sidebar-col) { flex-wrap: wrap; }
+  .filter-sidebar-col { width: 100%; }
 }

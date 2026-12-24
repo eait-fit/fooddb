@@ -37,13 +37,14 @@ def test_the_admin_is_not_served_without_the_secret(monkeypatch, caplog):
 
 def test_every_page_carries_the_admin_style_and_the_three_menu_sections():
     c = admin()
-    for path in ("/admin/overview", "/admin/review", "/admin/observation/list", "/admin/merge-log/list", "/admin/users",
-                 "/admin/account/list", "/admin/purchase/list"):
+    for path in ("/admin/overview", "/admin/review", "/admin/observation/list", "/admin/merge-log/list",
+                 "/admin/product-group/list", "/admin/users", "/admin/account/list", "/admin/purchase/list"):
         page = c.get(path).text
         assert "--fd-accent" in page, path  # base.html adds the CSS to model views too
         for section in ("Review", "Platform", "Customers"):
             assert f'data-sqladmin-menu-category="{section}"' in page, (path, section)
-        for link in ("/admin/overview", "/admin/review", "/admin/observation/list", "/admin/merge-log/list", "/admin/jobs",
+        for link in ("/admin/overview", "/admin/review", "/admin/observation/list", "/admin/merge-log/list",
+                     "/admin/product-group/list", "/admin/jobs",
                      "/admin/requests", "/admin/users", "/admin/account/list", "/admin/purchase/list"):
             assert f'href="http://testserver{link}"' in page, (path, link)
 
@@ -123,6 +124,30 @@ def test_the_merge_log_filters_by_kind_and_a_merge_row_has_a_split_button():
     assert "action/split?pks=" in c.get("/admin/merge-log/list", params={"kind": "merge"}).text
 
 
+def test_the_group_list_shows_status_and_ungroups_an_accepted_group():
+    from fooddb import groups, ingest
+
+    vals = {"ENERC_KCAL": 200.0, "PROCNT": 5.0, "FAT": 10.0}
+    ingest.run("t", "r1", [rec(id="off:g1", name="Hummus", brand="ACME", values=vals),
+                           rec(id="off:g2", name="ACME Hummus", brand="acme", values=vals),
+                           rec(id="off:g3", name="Tahini", brand="acme", values=vals)])
+    pids = {r["id"]: r["product_id"] for r in rows("select id, product_id from food")}
+    gid = groups.create([pids["off:g1"], pids["off:g2"]], "rules", by="t")
+    pending = groups.create([pids["off:g1"], pids["off:g3"]], "llm", status="pending", note="model proposal")
+    c = admin()
+    page = c.get("/admin/product-group/list").text
+    assert "found / live" in page and "waiting" in page  # the filter names what the list holds
+    assert f"action/ungroup?pks={gid}" in page
+    assert f"action/accept?pks={pending}" in page and f"action/refuse?pks={pending}" in page
+    assert c.get(f"/admin/product-group/action/ungroup?pks={gid}", follow_redirects=False).status_code == 302
+    assert "action/ungroup?pks=" not in c.get("/admin/product-group/list").text
+    assert rows("select status from product_group where id = :g", g=gid)[0]["status"] == "undone"
+    # a pending group decided from the list
+    assert c.get(f"/admin/product-group/action/refuse?pks={pending}", follow_redirects=False).status_code == 302
+    [g] = rows("select status, decided_by from product_group where id = :g", g=pending)
+    assert (g["status"], g["decided_by"]) == ("refused", "ops")
+
+
 def test_a_list_page_runs_a_fixed_number_of_queries():
     """Every list render is one key check, one pager count and one page of rows — plus one lookup per
     dropdown filter. A query per row or a lookup per render that scans shows up here."""
@@ -139,12 +164,12 @@ def test_a_list_page_runs_a_fixed_number_of_queries():
 
     event.listen(engine(), "before_cursor_execute", heard)
     try:
-        for path in ("/admin/merge-log/list", "/admin/observation/list"):
+        for path in ("/admin/merge-log/list", "/admin/observation/list", "/admin/product-group/list"):
             counts.append([0])
             assert c.get(path).status_code == 200
     finally:
         event.remove(engine(), "before_cursor_execute", heard)
-    assert counts == [[3], [6]]
+    assert counts == [[3], [6], [4]]  # product-group: check + count + page + one member prefetch
 
 
 def test_the_pending_value_lookups_and_the_default_sort_have_partial_indexes():
@@ -251,3 +276,74 @@ def test_the_review_column_names_its_snapshot_day_and_a_record_after_it_is_not_i
     assert f"Served in snapshot {snapshot.today()}" in page and "not in snapshot yet" not in page and ">none<" in page
     ingest.run("t", "late", [rec(id="fdc:2", name="Late", values=TYPO)])
     assert "not in snapshot yet" in c.get("/admin/review").text
+
+
+def test_accepting_a_stale_group_proposal_is_a_quiet_skip_that_says_why():
+    """o-rv203 r4 note: a merge between proposal and accept must not 500 the admin —
+    and o-rv206: the operator hears the skip, else it looks like a lost click."""
+    from fooddb import groups, ingest
+    from tests.test_groups import real_merge
+
+    vals = {"ENERC_KCAL": 200.0}
+    ingest.run("t", "r1", [rec(id="off:s1", name="A", values=vals), rec(id="off:s2", name="B", values=vals)])
+    pids = {r["id"]: r["product_id"] for r in rows("select id, product_id from food")}
+    pending = groups.create([pids["off:s1"], pids["off:s2"]], "llm", status="pending")
+    real_merge("off:s2", "off:s1")  # one product remains: the accept would raise the ValueError
+    c = admin()
+    r = c.get(f"/admin/product-group/action/accept?pks={pending}", follow_redirects=False)
+    assert r.status_code == 302
+    page = c.get(r.headers["location"]).text
+    assert "Skipped 1×" in page and "stale" in page
+    assert rows("select status from product_group where id = :g", g=pending)[0]["status"] == "pending"
+
+
+def test_a_group_accepted_from_the_list_links_its_members_and_returns_to_the_filter():
+    from fooddb import groups, ingest
+
+    vals = {"ENERC_KCAL": 200.0}
+    ingest.run("t", "r1", [rec(id="off:a1", name="Hummus", values=vals), rec(id="off:a2", name="ACME Hummus", values=vals)])
+    pids = {r["id"]: r["product_id"] for r in rows("select id, product_id from food")}
+    gid = groups.create([pids["off:a1"], pids["off:a2"]], "llm", status="pending")
+    c = admin()
+    back = "/admin/product-group/list%3Fstatus%3Dpending"
+    r = c.get(f"/admin/product-group/action/accept?pks={gid}&next={back}", follow_redirects=False)
+    assert r.status_code == 302 and r.headers["location"] == "/admin/product-group/list?status=pending"
+    page = c.get(r.headers["location"]).text
+    assert "Accepted 1 group" in page and "Skipped" not in page
+    assert rows("select status from product_group where id = :g", g=gid)[0]["status"] == "accepted"
+    assert {r["group_id"] for r in rows("select group_id from product")} == {gid}
+    c2 = client()
+    r = c2.get(f"/admin/product-group/action/refuse?pks={gid}", follow_redirects=False)
+    assert r.status_code == 302 and r.headers["location"].endswith("/admin/login")
+    assert rows("select status from product_group where id = :g", g=gid)[0]["status"] == "accepted"
+
+
+def test_the_group_list_and_details_escape_member_names_brands_and_notes():
+    from fooddb import groups, ingest
+
+    bad = '<img src=x onerror=alert(1)>'
+    ingest.run("t", "r1", [rec(id="off:x1", name=bad, brand="<b>", values={"ENERC_KCAL": 1.0}),
+                           rec(id="off:x2", name="Plain", values={"ENERC_KCAL": 1.0})])
+    pids = {r["id"]: r["product_id"] for r in rows("select id, product_id from food")}
+    gid = groups.create([pids["off:x1"], pids["off:x2"]], "llm", status="pending", note="<script>x</script>")
+    c = admin()
+    for page in (c.get("/admin/product-group/list").text, c.get(f"/admin/product-group/details/{gid}").text):
+        assert "<img src=x" not in page and "&lt;img src=x" in page  # shown, but escaped
+    detail = c.get(f"/admin/product-group/details/{gid}").text
+    assert "&lt;b&gt;" in detail and "&lt;script&gt;" in detail  # brand and note, escaped
+
+
+def test_a_group_details_page_offers_only_the_actions_its_state_allows():
+    from fooddb import groups, ingest
+
+    vals = {"ENERC_KCAL": 200.0}
+    ingest.run("t", "r1", [rec(id="off:d1", name="A", values=vals), rec(id="off:d2", name="B", values=vals)])
+    pids = {r["id"]: r["product_id"] for r in rows("select id, product_id from food")}
+    pending = groups.create([pids["off:d1"], pids["off:d2"]], "llm", status="pending")
+    c = admin()
+    page = c.get(f"/admin/product-group/details/{pending}").text
+    assert f"action/accept?pks={pending}" in page and f"action/refuse?pks={pending}" in page
+    assert "action/ungroup" not in page
+    groups.decide(pending, "accepted", "ops")
+    page = c.get(f"/admin/product-group/details/{pending}").text
+    assert "action/ungroup" in page and "action/accept" not in page and "action/refuse" not in page
