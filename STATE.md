@@ -91,3 +91,8 @@ FR xlsx DOI 10.57745/RPWYZD, ENG twin exists, datafile ids known, ~3,341 foods.
 - #210 landed mid-review: migration re-chained 0028→0030 off 0029; architecture lists 30.
 - Both dev DBs stamped to 0030 in fooddb_schema_version (objects already present).
 - Focused suites 210/210 at tip. Heads: -2 6b32da8, -3 11ff140, -4 d32aa02. READY → coordinator.
+
+## 00:20Z — #204 merged (c9292c05); #205 READY
+- main merged into -3 (test_groups conflict: kept the search-fold test). 0030 docstring
+  fixed (o-rv204 minor); transitive-drop edge filed as #212.
+- 63/63 groups+admin+migrations. Heads: -3 77aee79, -4 5e08fbc. READY → coordinator.
