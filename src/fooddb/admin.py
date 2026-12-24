@@ -224,10 +224,60 @@ class ProductGroup(Base):
         return self.id
 
 
-def members_list(row, attr) -> Markup:
+GROUP_STATUS_WORDS = {"accepted": "found / live", "pending": "waiting", "refused": "refused",
+                      "undone": "undone", "reverted": "rule moved on"}
+
+
+def member_rows(ids: list[int]) -> dict[int, dict]:
+    """One query for the page: every member product's naming record (brand, name, source,
+    markets) and its accepted kcal — what a human needs to judge a group, keyed by product id."""
+    if not ids:
+        return {}
+    from sqlalchemy import text
+    with engine().connect() as conn:
+        rows = conn.execute(text("""
+            select distinct on (f.product_id) f.product_id, f.name, f.brand, f.source, f.markets,
+                   (select o.value_per_100 from observation o
+                    where o.food_id = f.id and o.nutrient = 'ENERC_KCAL' and o.status = 'accepted'
+                    order by o.observed_at desc nulls last limit 1) as kcal
+            from food f where f.product_id = any(:ids)
+            order by f.product_id, (f.layer = 'core') desc, f.fetched_at desc
+        """), {"ids": ids}).mappings().all()
+    return {r["product_id"]: r for r in rows}
+
+
+def _member_info(request: Request) -> dict[int, dict]:
+    return getattr(request.state, "group_members", {})
+
+
+def members_list(row, attr, request: Request) -> Markup:
     ids = row.members or []
-    return Markup('<span class="clip" title="{}">{}</span>').format(
-        ", ".join(map(str, ids)), ", ".join(map(str, ids[:3])) + (f" +{len(ids) - 3}" if len(ids) > 3 else ""))
+    p = _member_info(request).get(min(ids, default=None))
+    label = " ".join(x for x in (p["brand"], p["name"]) if x) if p else None
+    shown = f"{label} · {len(ids)}" if label else (
+        ", ".join(map(str, ids[:3])) + (f" +{len(ids) - 3}" if len(ids) > 3 else ""))
+    return Markup('<span class="clip" title="{}">{}</span>').format(", ".join(map(str, ids)), shown)
+
+
+def members_detail(row, attr, request: Request) -> Markup:
+    from markupsafe import escape
+
+    info, cells = _member_info(request), []
+    for pid in row.members or []:
+        p = info.get(pid)
+        if p is None:
+            cells.append(Markup("<tr><td><a href='/v1/foods/{0}'>#{0}</a></td>"
+                                "<td colspan='3'>—</td></tr>").format(pid))
+            continue
+        name = " ".join(x for x in (p["brand"], p["name"]) if x) or p["source"]
+        where = ", ".join(m.removeprefix("en:") for m in (p["markets"] or ())[:3]) or p["source"]
+        kcal = f"{p['kcal']:.0f} kcal" if p["kcal"] is not None else "—"
+        cells.append(Markup(
+            "<tr><td><a href='/v1/foods/{0}'>#{0}</a></td><td>{1}</td><td>{2}</td><td>{3}</td></tr>"
+        ).format(pid, escape(name), escape(where), escape(kcal)))
+    return Markup("<table class='table table-sm'><thead><tr><th></th><th>name</th>"
+                  "<th>country</th><th>kcal / 100</th></tr></thead><tbody>{}</tbody></table>"
+                  ).format(Markup("").join(cells))
 
 
 def group_buttons(row, attr, request: Request) -> Markup:
@@ -253,16 +303,29 @@ class ProductGroupView(ModelView, model=ProductGroup):
     column_labels = {"created_at": "Found (UTC)", "decided_at": "Decided (UTC)", "decided_by": "By", "act": ""}
     column_searchable_list = ["method", "note"]
     column_sortable_list = ["id", "method", "status", "created_at"]
-    column_filters = [StaticValuesFilter(ProductGroup.status, [("accepted", "found / live"), ("pending", "waiting"),
-                                                               ("refused", "refused"), ("undone", "undone"),
-                                                               ("reverted", "rule moved on")], title="Status"),
+    column_filters = [StaticValuesFilter(ProductGroup.status, list(GROUP_STATUS_WORDS.items()), title="Status"),
                       AllUniqueStringValuesFilter(ProductGroup.method)]
     column_default_sort = ("id", True)
     column_export_exclude_list = ["act"]
     column_formatters = {ProductGroup.members: members_list, "act": group_buttons,
+                         ProductGroup.status: lambda m, a: GROUP_STATUS_WORDS.get(m.status, m.status),
                          ProductGroup.created_at: lambda m, a: when(m.created_at),
                          ProductGroup.decided_at: lambda m, a: when(m.decided_at)}
+    column_formatters_detail = {ProductGroup.members: members_detail,
+                                ProductGroup.status: lambda m, a: GROUP_STATUS_WORDS.get(m.status, m.status)}
     page_size = 25
+
+    async def list(self, request: Request):
+        pagination = await super().list(request)
+        ids = {m for row in pagination.rows for m in (row.members or [])}
+        request.state.group_members = await run_in_threadpool(member_rows, sorted(ids))
+        return pagination
+
+    async def get_object_for_details(self, request: Request):
+        obj = await super().get_object_for_details(request)
+        if obj is not None:
+            request.state.group_members = await run_in_threadpool(member_rows, obj.members or [])
+        return obj
 
     @action("ungroup", "Ungroup", "Take the selected groups apart — every member shows on its own again?")
     async def ungroup(self, request: Request) -> RedirectResponse:
