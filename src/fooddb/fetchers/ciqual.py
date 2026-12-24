@@ -17,6 +17,7 @@ from fooddb.fetchers.xlsx import rows
 # The concept record: the API redirects its id to the newest version's record, so a future
 # release is picked up by itself.
 RECORD = "https://zenodo.org/api/records/17550132"
+HEADERS = {"User-Agent": "fooddb/1.0 (https://github.com/eait-fit/fooddb)"}  # Zenodo 403s anonymous clients
 FETCHER = "ciqual"
 CODE = "2"  # the fetcher's code version: bump it when the records a file yields can change (#63)
 LICENCE = "CC-BY-4.0"
@@ -120,14 +121,14 @@ def newest(record: dict) -> tuple[tuple[str, str], tuple[str, str], str, datetim
 
 
 def fetch(force: bool = False) -> tuple[int, int] | None:
-    r = httpx.get(RECORD, timeout=60, follow_redirects=True)
+    r = httpx.get(RECORD, headers=HEADERS, timeout=60, follow_redirects=True)
     r.raise_for_status()
     eng, alim, ref, observed_at = newest(r.json())
     if not force and ingest.already_done(FETCHER, ref, code=CODE):
         return None
     with tempfile.TemporaryFile() as tmp, tempfile.TemporaryFile() as names_file:
         for (url, checksum), f in ((eng, tmp), (alim, names_file)):
-            download(url, f)
+            download(url, f, headers=HEADERS)
             if not intact(checksum, f):
                 raise RuntimeError(f"ciqual: {url} failed its md5 check; a bad download is not ingested")
         return ingest.run(FETCHER, ref, records(tmp, observed_at, french_names(names_file)), code=CODE)

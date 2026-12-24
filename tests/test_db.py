@@ -1946,11 +1946,11 @@ def test_a_national_table_is_served_with_its_licence_and_attribution():
     xlsx = Path(__file__).parent / "fixtures" / "ciqual.xlsx"
     assert ingest.run(ciqual.FETCHER, "t", ciqual.records(xlsx, datetime(2025, 11, 3, tzinfo=UTC)))[0] == 3
     p = product("ciqual:24999")
-    assert p["name"] == {"value": "Dessert (average)", "source": "ciqual", "licence": "etalab-2.0",
+    assert p["name"] == {"value": "Dessert (average)", "source": "ciqual", "licence": "CC-BY-4.0",
                          "record": "ciqual:24999"}
-    assert (p["per_100"]["CHOAVL"]["value"], p["per_100"]["CHOAVL"]["licence"]) == (32.9, "etalab-2.0")
-    assert p["attribution"] == [{"source": "ciqual", "licence": "etalab-2.0", "text": ciqual.ATTRIBUTION}]
-    assert product("ciqual:25600")["seals"]["licence"] == "etalab-2.0"
+    assert (p["per_100"]["CHOAVL"]["value"], p["per_100"]["CHOAVL"]["licence"]) == (32.9, "CC-BY-4.0")
+    assert p["attribution"] == [{"source": "ciqual", "licence": "CC-BY-4.0", "text": ciqual.ATTRIBUTION}]
+    assert product("ciqual:25600")["seals"]["licence"] == "CC-BY-4.0"
 
 
 def test_tfda_is_served_in_chinese_with_its_licence_and_attribution_and_outranks_the_crowd():
