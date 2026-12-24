@@ -36,8 +36,9 @@ half-written `.part` files, dump files beyond the newest `DUMP_KEEP` days, stale
 `fooddb-match-*` work dirs, anything a hand download left there — but ONLY a file at
 least a day old that no process holds open, rechecked the moment it goes.
 Orphan databases are the slot names plus ANY database ending in `__test` — named by
-hand or not — that no live worktree claims; open connections, a foreign or
-unreadable owner and hand-made rows are KEEPs. The uv cache prune is advisory:
+hand or not — that no live worktree claims; open connections or a foreign or
+unreadable owner keep any of them, hand-made rows keep a dev database only, and a
+`__test` one goes with whatever it holds. The uv cache prune is advisory:
 a held `.lock` in the cache dir keeps it, and a prune that cannot run is reported
 but does not fail the clean.
 
@@ -295,8 +296,9 @@ def db_human_rows(db: str) -> dict[str, int] | None:
 
 def db_verdict(name: str, db: Db, human: dict[str, int] | None) -> tuple[bool, str]:
     """(droppable, reason) for an orphan database — a slot name or any `__test` name
-    no live worktree claims. Live connections, a foreign or unreadable owner and
-    hand-made rows are KEEPs; the size is shown either way."""
+    no live worktree claims. Live connections or a foreign or unreadable owner keep
+    any of them; hand-made rows keep a dev database — a `__test` one is droppable
+    with whatever it holds. The size is shown either way."""
     if db.conns is None:
         return False, "its connections could not be counted — keeping it"
     if db.conns:
