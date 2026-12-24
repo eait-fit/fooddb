@@ -236,7 +236,7 @@ def member_rows(ids: list[int]) -> dict[int, dict]:
     from sqlalchemy import text
     with engine().connect() as conn:
         rows = conn.execute(text("""
-            select distinct on (f.product_id) f.product_id, f.id as food_id, f.name, f.brand, f.source, f.markets,
+            select distinct on (f.product_id) f.product_id, f.name, f.brand, f.source, f.markets,
                    (select o.value_per_100 from observation o
                     where o.food_id = f.id and o.nutrient = 'ENERC_KCAL' and o.status = 'accepted'
                     order by o.observed_at desc nulls last limit 1) as kcal
@@ -274,11 +274,9 @@ def members_detail(row, attr, request: Request) -> Markup:
         name = " ".join(x for x in (p["brand"], p["name"]) if x) or p["source"]
         where = ", ".join(m.removeprefix("en:") for m in (p["markets"] or ())[:3]) or "—"
         kcal = f"{p['kcal']:.0f} kcal" if p["kcal"] is not None else "—"
-        record = str(request.url_for("admin:list", identity="observation")) + f"?search={quote(str(p['food_id']), safe='')}"
         cells.append(Markup(
-            "<tr><td><a href='{0}'>#{1}</a></td><td>{2}</td><td>{3}</td>"
-            "<td>{4}</td><td>{5}</td></tr>"
-        ).format(record, pid, escape(name), escape(p["source"] or "—"), escape(where), escape(kcal)))
+            "<tr><td>#{0}</td><td>{1}</td><td>{2}</td><td>{3}</td><td>{4}</td></tr>"
+        ).format(pid, escape(name), escape(p["source"] or "—"), escape(where), escape(kcal)))
     return Markup("<table class='table table-sm'><thead><tr><th></th><th>name</th>"
                   "<th>source</th><th>country</th><th>kcal / 100</th></tr></thead>"
                   "<tbody>{}</tbody></table>").format(Markup("").join(cells))
@@ -304,9 +302,8 @@ class ProductGroupView(ModelView, model=ProductGroup):
     category = "Review"
     icon = "fa-solid fa-object-group"
     can_create = can_edit = can_delete = False
-    column_list = ["id", "method", "status", "members", "products", "created_at", "decided_at", "act"]
-    column_labels = {"created_at": "Found (UTC)", "decided_at": "Decided (UTC)", "products": "Products",
-                     "act": ""}
+    column_list = ["id", "method", "status", "members", "products", "created_at", "act"]
+    column_labels = {"created_at": "Found (UTC)", "products": "Products", "act": ""}
     column_searchable_list = ["method", "note"]
     column_sortable_list = ["id", "method", "status", "created_at"]
     column_filters = [StaticValuesFilter(ProductGroup.status, list(GROUP_STATUS_WORDS.items()), title="Status"),
@@ -315,8 +312,7 @@ class ProductGroupView(ModelView, model=ProductGroup):
     column_export_exclude_list = ["act"]
     column_formatters = {ProductGroup.members: members_list, "products": products_count, "act": group_buttons,
                          ProductGroup.status: lambda m, a: GROUP_STATUS_WORDS.get(m.status, m.status),
-                         ProductGroup.created_at: lambda m, a: when(m.created_at),
-                         ProductGroup.decided_at: lambda m, a: when(m.decided_at)}
+                         ProductGroup.created_at: lambda m, a: when(m.created_at)}
     column_formatters_detail = {ProductGroup.members: members_detail,
                                 ProductGroup.status: lambda m, a: GROUP_STATUS_WORDS.get(m.status, m.status)}
     page_size = 25
@@ -381,9 +377,11 @@ class ProductGroupView(ModelView, model=ProductGroup):
                 reasons["a member is in a live group"] = reasons.get("a member is in a live group", 0) + 1
             except groups.RefusedSet:
                 reasons["a human already closed this set"] = reasons.get("a human already closed this set", 0) + 1
-            except (LookupError, groups.NotPending, ValueError):
-                # decided meanwhile, or a merge made the set stale since it was proposed
-                reasons["no longer waiting or its set is stale"] = reasons.get("no longer waiting or its set is stale", 0) + 1
+            except (LookupError, groups.NotPending):
+                reasons["no longer waiting"] = reasons.get("no longer waiting", 0) + 1
+            except ValueError:
+                # a merge between proposal and accept left fewer than two live members
+                reasons["its member set went stale"] = reasons.get("its member set went stale", 0) + 1
         _flash_result(request, verb, done, reasons)
         return RedirectResponse(back_to(request, str(request.url_for("admin:list", identity=self.identity))),
                                 status_code=302)
