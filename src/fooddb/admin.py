@@ -254,9 +254,12 @@ def members_list(row, attr, request: Request) -> Markup:
     ids = row.members or []
     p = _member_info(request).get(min(ids, default=None))
     label = " ".join(x for x in (p["brand"], p["name"]) if x) if p else None
-    shown = f"{label} · {len(ids)}" if label else (
-        ", ".join(map(str, ids[:3])) + (f" +{len(ids) - 3}" if len(ids) > 3 else ""))
-    return Markup('<span class="clip" title="{}">{}</span>').format(", ".join(map(str, ids)), shown)
+    shown = label or ", ".join(map(str, ids[:3])) + (f" +{len(ids) - 3}" if len(ids) > 3 else "")
+    return Markup('<span title="{}">{}</span>').format(", ".join(map(str, ids)), shown)
+
+
+def products_count(row, attr, request: Request) -> int:
+    return len(row.members or [])
 
 
 def members_detail(row, attr, request: Request) -> Markup:
@@ -267,17 +270,18 @@ def members_detail(row, attr, request: Request) -> Markup:
         p = info.get(pid)
         if p is None:
             cells.append(Markup("<tr><td><a href='/v1/foods/{0}'>#{0}</a></td>"
-                                "<td colspan='3'>—</td></tr>").format(pid))
+                                "<td colspan='4'>—</td></tr>").format(pid))
             continue
         name = " ".join(x for x in (p["brand"], p["name"]) if x) or p["source"]
-        where = ", ".join(m.removeprefix("en:") for m in (p["markets"] or ())[:3]) or p["source"]
+        where = ", ".join(m.removeprefix("en:") for m in (p["markets"] or ())[:3]) or "—"
         kcal = f"{p['kcal']:.0f} kcal" if p["kcal"] is not None else "—"
         cells.append(Markup(
-            "<tr><td><a href='/v1/foods/{0}'>#{0}</a></td><td>{1}</td><td>{2}</td><td>{3}</td></tr>"
-        ).format(pid, escape(name), escape(where), escape(kcal)))
+            "<tr><td><a href='/v1/foods/{0}'>#{0}</a></td><td>{1}</td><td>{2}</td>"
+            "<td>{3}</td><td>{4}</td></tr>"
+        ).format(pid, escape(name), escape(p["source"] or "—"), escape(where), escape(kcal)))
     return Markup("<table class='table table-sm'><thead><tr><th></th><th>name</th>"
-                  "<th>country</th><th>kcal / 100</th></tr></thead><tbody>{}</tbody></table>"
-                  ).format(Markup("").join(cells))
+                  "<th>source</th><th>country</th><th>kcal / 100</th></tr></thead>"
+                  "<tbody>{}</tbody></table>").format(Markup("").join(cells))
 
 
 def group_buttons(row, attr, request: Request) -> Markup:
@@ -299,15 +303,16 @@ class ProductGroupView(ModelView, model=ProductGroup):
     category = "Review"
     icon = "fa-solid fa-object-group"
     can_create = can_edit = can_delete = False
-    column_list = ["id", "method", "status", "members", "created_at", "decided_by", "decided_at", "note", "act"]
-    column_labels = {"created_at": "Found (UTC)", "decided_at": "Decided (UTC)", "decided_by": "By", "act": ""}
+    column_list = ["id", "method", "status", "members", "products", "created_at", "decided_at", "act"]
+    column_labels = {"created_at": "Found (UTC)", "decided_at": "Decided (UTC)", "products": "Products",
+                     "act": ""}
     column_searchable_list = ["method", "note"]
     column_sortable_list = ["id", "method", "status", "created_at"]
     column_filters = [StaticValuesFilter(ProductGroup.status, list(GROUP_STATUS_WORDS.items()), title="Status"),
                       AllUniqueStringValuesFilter(ProductGroup.method)]
     column_default_sort = ("id", True)
     column_export_exclude_list = ["act"]
-    column_formatters = {ProductGroup.members: members_list, "act": group_buttons,
+    column_formatters = {ProductGroup.members: members_list, "products": products_count, "act": group_buttons,
                          ProductGroup.status: lambda m, a: GROUP_STATUS_WORDS.get(m.status, m.status),
                          ProductGroup.created_at: lambda m, a: when(m.created_at),
                          ProductGroup.decided_at: lambda m, a: when(m.decided_at)}
