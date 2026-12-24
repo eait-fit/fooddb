@@ -105,3 +105,11 @@ FR xlsx DOI 10.57745/RPWYZD, ENG twin exists, datafile ids known, ~3,341 foods.
 - 5 new tests: tie order, limit-stable entry, group > cut page, stems fallback fold,
   country pick. architecture.md fold note + PR body Gates line corrected.
 - test_groups 50/50, test_db 113/113. Heads: -3 aa5a3c6, -4 35e7547. READY → coordinator.
+
+## 01:35Z — #205 o-rv205 round 2 (3 findings) done
+- Cuts tie-break on food.c.product_id (was food.id text) — stable entry when ties exceed cut.
+- Branch flag `br` per candidate; page query returns pids + any-branch-full in one statement;
+  retry loop continues only while a branch fills the cut (fixes both 4x-search and
+  group-of-130 give-up). New _rows seam; core-index test spies on it now.
+- Group test bumped to 130 (>2x cut); inverted record/product-id tie test + stmt-count test.
+- test_groups 52/52, test_db 113/113. Heads: -3 400075d, -4 b7b6cc6. READY → coordinator.
