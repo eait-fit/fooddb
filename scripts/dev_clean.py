@@ -13,8 +13,10 @@ their databases and their caches. Simulators, DerivedData and Maestro runs do no
 STALE needs ALL of: not the main checkout, not the one you stand in, a clean tree (untracked
 files count, ignored ones do not), no process rooted in it at all — its own `./dev` stack
 included, since the fleet's retire stops those and nothing here may call them safe — every
-commit on a remote, and merged: the tip on origin/main, every patch in it (a squash leaves
-no ancestry), or its PR merged or closed. A question that cannot be answered is a KEEP:
+commit on a remote, and merged: the tip on origin/main, or its PR merged — or closed —
+at this very head (a patch-id match is no proof — `git cherry` ignores white space, so a
+squash or a re-indenting pick used to read a live branch as finished). A question that
+cannot be answered is a KEEP:
 "git did not answer" and "nothing to lose" must not resolve the same way when the next step
 drops a database.
 
@@ -26,7 +28,7 @@ already retired" and removes nothing, so it is named for a hand to prune and its
 stays checked out.
 This script never runs `git worktree remove`, never kills a process and never stashes:
 a leftover pid is LEAVE-d for a hand, and a branch goes by `git branch -d` where its tip
-is an ancestor of origin/main and `-D` where only cherry or a merged PR proves the merge —
+is an ancestor of origin/main and `-D` where a merged PR at its tip is the only proof —
 the tip is re-read the moment before either, and git refuses a branch anything still holds.
 
 ALSO SWEPT (the issue's correction): what `dumps/` holds in a dev tree is regenerable —
@@ -69,13 +71,18 @@ PG_CONTAINER = os.environ.get("FOODDB_CLEAN_PG_CONTAINER", "fooddb-db")
 # machine-wide uv cache) answers SKIP — the filesystem plan still runs for real.
 NO_MACHINE = bool(os.environ.get("FOODDB_CLEAN_NO_MACHINE"))
 UV_PRUNE_TIMEOUT = 120
+# ps and lsof print paths and commands; under an ASCII locale (ssh, a timer) they mangle
+# non-ASCII bytes, and a process rooted in such a path goes unseen. `UTF-8` is the name
+# macOS knows for what glibc calls C.UTF-8.
+PROC_ENV = {**os.environ,
+            "LC_ALL": "UTF-8" if sys.platform == "darwin" else "C.UTF-8"}
 
 
 # ── Little IO helpers ────────────────────────────────────────────────────────
 
-def sh(args: list[str], cwd: Path | str = ROOT) -> str | None:
+def sh(args: list[str], cwd: Path | str = ROOT, env: dict | None = None) -> str | None:
     """stdout on success, else None — None is 'could not ask', never an empty answer."""
-    r = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    r = subprocess.run(args, cwd=cwd, capture_output=True, text=True, env=env)
     return r.stdout if r.returncode == 0 else None
 
 
@@ -170,6 +177,46 @@ def retire_blocker(path: Path, exists: bool, main: Path, cwd: Path,
         return "its git status could not be read"
     if dirty > 0:
         return f"it has {dirty} uncommitted change{'' if dirty == 1 else 's'}"
+    mid = in_progress(path)
+    if mid:
+        return mid
+    return None
+
+
+def in_progress(path: Path) -> str | None:
+    """A rebase, merge, cherry-pick or revert stopped halfway is work in flight — and
+    `git status` does not always show it: a rebase paused on `break`, or a conflict
+    resolved and then `git reset`, reads clean. git keeps the state in the worktree's
+    own git dir (`.git/worktrees/<name>` under the main checkout for a linked tree —
+    `--path-format=absolute` answers it whether `.git` is a dir or a file). Checked
+    AFTER the dirty count: an interrupted operation that left changes reads better as
+    uncommitted work, which it also is."""
+    gd = sh(["git", "-C", str(path), "rev-parse", "--path-format=absolute", "--git-dir"])
+    if gd is None:
+        return None
+    d = Path(gd.strip())
+    for name, what in (("rebase-merge", "a rebase"), ("rebase-apply", "a rebase"),
+                       ("MERGE_HEAD", "a merge"), ("CHERRY_PICK_HEAD", "a cherry-pick"),
+                       ("REVERT_HEAD", "a revert")):
+        if (d / name).exists():
+            return f"{what} is in progress"
+    return None
+
+
+def rebase_branch(path: Path) -> str | None:
+    """The branch a stopped rebase in this tree is rewriting. Such a tree reads as
+    detached in `worktree list`, so nothing else counts the branch as held — and
+    deleting it would cut the rebase's legs."""
+    gd = sh(["git", "-C", str(path), "rev-parse", "--path-format=absolute", "--git-dir"])
+    if gd is None:
+        return None
+    for d in ("rebase-merge", "rebase-apply"):
+        try:
+            text = (Path(gd.strip()) / d / "head-name").read_text().strip()
+        except OSError:
+            continue
+        if text:
+            return text.removeprefix("refs/heads/")
     return None
 
 
@@ -240,16 +287,14 @@ def db_verdict(name: str, nbytes: int, human: dict[str, int] | None) -> tuple[bo
 # ── Branches (pure) ──────────────────────────────────────────────────────────
 
 def branch_reason(name: str, tip: str, checked_out: dict[str, str],
-                  on_main: bool, cherry_clean: bool, merged_pr: int | None) -> str | None:
+                  on_main: bool, merged_pr: int | None) -> str | None:
     """Why a local branch is merged — or None, which keeps it. A branch checked out anywhere
     is never a deletion candidate; a merged PR must have had this very tip (a reused name is
-    not merged)."""
+    not merged); a `git cherry` patch-id match is no proof — it ignores white space."""
     if name in checked_out:
         return None
     if on_main:
         return "tip is on origin/main"
-    if cherry_clean:
-        return "every commit is in origin/main"
     if merged_pr is not None:
         return f"PR #{merged_pr} merged at this tip"
     return None
@@ -312,7 +357,7 @@ def cwds() -> dict[int, str] | None:
     # From /, not the default cwd: lsof lists itself, and a cwd inside the repo would read
     # as a live process rooted in a tree — the very thing this scan is there to rule out.
     r = subprocess.run(["lsof", "-a", "-d", "cwd", "-Fpn"], cwd="/",
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, env=PROC_ENV)
     out: dict[int, str] = {}
     pid = 0
     for line in r.stdout.splitlines():
@@ -325,7 +370,7 @@ def cwds() -> dict[int, str] | None:
 
 def process_table() -> dict[int, tuple[int, str]]:
     out = {}
-    for line in (sh(["ps", "-eo", "pid=,ppid=,command="]) or "").splitlines():
+    for line in (sh(["ps", "-eo", "pid=,ppid=,command="], env=PROC_ENV) or "").splitlines():
         m = re.match(r"\s*(\d+)\s+(\d+)\s+(.*)", line)
         if m:
             out[int(m[1])] = (int(m[2]), m[3])
@@ -390,12 +435,9 @@ def merged_reason(path: Path, branch: str, prs: dict[str, dict]) -> tuple[str | 
                 return None, f"no work of its own yet (added {int(age // 3600)}h ago)"
     if sh(["git", "-C", str(path), "merge-base", "--is-ancestor", "HEAD", "origin/main"]) is not None:
         return f"on origin/main{suffix}", None
-    cherry = sh(["git", "-C", str(path), "cherry", "origin/main", "HEAD"])
-    merges = sh(["git", "-C", str(path), "rev-list", "--merges", "--count", "origin/main..HEAD"])
-    # `git cherry` ignores merge commits — a merge that ADDS work is invisible to it.
-    if merges is not None and int(merges.strip()) == 0 and \
-            cherry is not None and not any(l.startswith("+") for l in cherry.splitlines()):
-        return f"every commit is in origin/main{suffix}", None
+    # `git cherry` is not a merge proof: its patch-id ignores white space, so a commit
+    # whose patch landed under another sha (a squash, a re-indenting pick) reads as
+    # merged while the branch still holds work. Ancestor or merged-PR tip, or KEEP.
     if pr:
         return None, f"its PR #{pr[0]} was closed unmerged"
     return None, None
@@ -469,7 +511,7 @@ def held_open_pids(target: Path) -> str | None:
     it exits 1 when nobody holds the target, which is an answer, not a failure."""
     args = ["lsof", "-t", "+D", str(target)] if target.is_dir() \
         else ["lsof", "-t", str(target)]
-    r = subprocess.run(args, cwd="/", capture_output=True, text=True)
+    r = subprocess.run(args, cwd="/", capture_output=True, text=True, env=PROC_ENV)
     if r.returncode > 1 or (r.returncode == 1 and r.stderr.strip()):
         return None
     return r.stdout.strip()
@@ -573,6 +615,13 @@ def plan_rest(survivors: list[tuple[Path, str]], gone: list[tuple[Path, str]], f
     # A gone tree is still registered, so its branch is still checked out — naming the
     # registration for a hand must not open the door to deleting the branch under it.
     checked = {b: str(p) for p, b in [*survivors, *gone] if b}
+    # A worktree stopped mid-rebase reads as detached: the branch the rebase is
+    # rewriting is still held by it, not a deletion candidate.
+    for p, b in [*survivors, *gone]:
+        if not b and p.is_dir():
+            rb = rebase_branch(p)
+            if rb:
+                checked[rb] = str(p)
     refs = sh(["git", "-C", str(main), "for-each-ref",
                "--format=%(refname:short) %(objectname)", "refs/heads"]) or ""
     on_main = set((sh(["git", "-C", str(main), "for-each-ref", "--merged", "origin/main",
@@ -592,19 +641,13 @@ def plan_rest(survivors: list[tuple[Path, str]], gone: list[tuple[Path, str]], f
                 f"KEEP  branch {name}  its PR #{entry['open']} is still open"))
             continue
         pr = entry.get("closed")
-        cherry = sh(["git", "-C", str(main), "cherry", "origin/main", name])
-        merges = sh(["git", "-C", str(main), "rev-list", "--merges", "--count",
-                     f"origin/main..{name}"])
-        # `git cherry` ignores merge commits — a merge that ADDS work is invisible to it.
-        cherry_clean = merges is not None and int(merges.strip()) == 0 and \
-            cherry is not None and not any(l.startswith("+") for l in cherry.splitlines())
         merged_pr = pr[0] if pr and pr[1] == "merged" and pr[2] == tip else None
-        reason = branch_reason(name, tip, checked, name in on_main, cherry_clean, merged_pr)
+        reason = branch_reason(name, tip, checked, name in on_main, merged_pr)
         if reason:
-            # `-d` only where the tip is an ancestor of origin/main — it refuses the
-            # cherry- and PR-merged tips, which go by `-D`. Either way the tip is re-read
-            # the moment before: the verdict was for THIS commit, and a branch that moved
-            # while the plan waited is skipped, not deleted.
+            # `-d` only where the tip is an ancestor of origin/main — it refuses a
+            # PR-merged tip that is not, which goes by `-D`. Either way the tip is
+            # re-read the moment before: the verdict was for THIS commit, and a branch
+            # that moved while the plan waited is skipped, not deleted.
             flag = "-d" if name in on_main else "-D"
             branch_acts.append(Action(
                 f"DELETE branch {name}  {reason}", 0,

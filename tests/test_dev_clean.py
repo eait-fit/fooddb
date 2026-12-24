@@ -204,15 +204,37 @@ class TestMergedReason:
 
 class TestBranches:
     def test_merged_reasons(self):
+        """Merged is an ancestor of origin/main or the head of a merged PR — nothing else.
+        `git cherry`'s patch-id ignores white space, so a commit whose patch landed under
+        another sha (a squash, a re-indenting cherry-pick) used to read as merged; it
+        holds real work the verdict must keep."""
         checked = {"main": "/repo/main", "wt": "/repo/wt"}
-        assert dev_clean.branch_reason("main", "a1", checked, True, False, None) is None
-        assert dev_clean.branch_reason("wt", "a1", checked, True, False, None) is None
-        assert dev_clean.branch_reason("b", "a1", {}, True, False, None) == "tip is on origin/main"
-        assert dev_clean.branch_reason("b", "a1", {}, False, True, None) == \
-            "every commit is in origin/main"
-        assert dev_clean.branch_reason("b", "a1", {}, False, False, 7) == \
-            "PR #7 merged at this tip"
-        assert dev_clean.branch_reason("b", "a1", {}, False, False, None) is None
+        assert dev_clean.branch_reason("main", "a1", checked, True, None) is None
+        assert dev_clean.branch_reason("wt", "a1", checked, True, None) is None
+        assert dev_clean.branch_reason("b", "a1", {}, True, None) == "tip is on origin/main"
+        assert dev_clean.branch_reason("b", "a1", {}, False, 7) == "PR #7 merged at this tip"
+        assert dev_clean.branch_reason("b", "a1", {}, False, None) is None
+
+
+class TestProcessLocale:
+    def test_ps_and_lsof_run_under_a_utf8_locale(self, monkeypatch, tmp_path):
+        """ssh and timer environments can lack a UTF-8 locale: ps and lsof then mangle
+        non-ASCII paths, and a live process under one goes unseen. The calls that read
+        paths run with LC_ALL set to a UTF-8 locale (C.UTF-8; UTF-8 on macOS)."""
+        calls = []
+
+        class Out:
+            stdout = stderr = ""
+            returncode = 0
+
+        monkeypatch.setattr(dev_clean.subprocess, "run",
+                            lambda args, **kw: calls.append(kw.get("env")) or Out())
+        dev_clean.cwds()
+        dev_clean.process_table()
+        dev_clean.held_open_pids(tmp_path / "x")
+        assert len(calls) == 3
+        for env in calls:
+            assert env is not None and "UTF-8" in env["LC_ALL"]
 
 
 class TestLeftoverProcesses:
@@ -338,20 +360,36 @@ def make_repo(root: Path) -> Path:
     git(main, "branch", "unmerged-branch", "unmerged")
 
     # A squash-merge lookalike with no PR: its one commit was cherry-picked onto main, so
-    # `git cherry` clears it but its tip is no ancestor — `branch -d` would refuse it.
+    # `git cherry` cleared it while its tip is no ancestor — the proof #213 removes,
+    # because patch-id ignores white space and this branch holds work.
     git(main, "worktree", "add", "-q", "-b", "cherry", str(root / "cherrywt"))
     (root / "cherrywt" / "c").write_text("c\n")
     git(root / "cherrywt", "add", "c")
     git(root / "cherrywt", "commit", "-qm", "c")
     tip = git(root / "cherrywt", "rev-parse", "HEAD").strip()
     # A distinct committer date: identical tree+parent+message+second would give the pick
-    # the SAME sha, and the branch would read as an ancestor instead of cherry-clean.
+    # the SAME sha, and the branch would read as an ancestor instead.
     subprocess.run(
         ["git", "-c", "user.name=t", "-c", "user.email=t@t", "cherry-pick", tip],
         cwd=main, capture_output=True, check=True,
         env={**os.environ, "GIT_COMMITTER_DATE": "2000-01-01T00:00:00"})
     git(main, "push", "-q", "origin", "main")
     git(main, "worktree", "remove", "--force", str(root / "cherrywt"))
+
+    # A merged, pushed, CLEAN worktree stopped mid-rebase: the `break` leaves
+    # `rebase-merge/` behind with nothing in `git status` — at work, and invisible
+    # to the uncommitted-changes check.
+    git(main, "worktree", "add", "-q", "-b", "midwork", str(root / "midwork"))
+    mw = root / "midwork"
+    (mw / "m").write_text("m\n")
+    git(mw, "add", "m")
+    git(mw, "commit", "-qm", "m")
+    git(mw, "push", "-q", "origin", "midwork")
+    git(main, "merge", "-q", "-s", "ours", "midwork", "-m", "merge midwork")
+    git(main, "push", "-q", "origin", "main")
+    subprocess.run(
+        ["git", "-C", str(mw), "rebase", "-i", "HEAD~1"], capture_output=True, check=True,
+        env={**os.environ, "GIT_SEQUENCE_EDITOR": "sed -i '1i break'"})
 
     return root
 
@@ -394,13 +432,17 @@ class TestOnARealRepository:
         # A fresh tree: tip IS main's, no commits — a spawn looks exactly like this.
         assert f"KEEP  {root}/fresh" in out and "no work of its own" in out
         assert f"KEEP  {root}/detached" in out and "unpushed" in out
+        # Merged, pushed and CLEAN — but stopped mid-rebase: work in flight is a KEEP
+        # even when `git status` reads empty.
+        assert f"KEEP  {root}/midwork" in out and "rebase" in out
         assert "KEEP  branch main" in out
         # ghost's registration still stands, so its branch is still checked out — named
         # for a hand, not deleted under it.
         assert f"KEEP  branch ghost  checked out in {root}/ghost" in out
         assert "DELETE branch merged-branch" in out
-        # cherry's patch is on main but its tip is no ancestor: DELETE, via -D.
-        assert "DELETE branch cherry" in out and "every commit is in origin/main" in out
+        # cherry's patch is on main under another sha, but its tip is no ancestor and no
+        # PR closed at it: patch-id is not a merge proof any more — it is a KEEP.
+        assert "KEEP  branch cherry" in out and "DELETE branch cherry" not in out
         assert "KEEP  branch unmerged-branch" in out
         # Its merge commit alone adds a file — cherry cannot see that work.
         assert "KEEP  branch mrgw" in out and "DELETE branch mrgw" not in out
@@ -435,12 +477,13 @@ class TestOnARealRepository:
         assert (root / "unmerged").is_dir()
         heads = subprocess.run(["git", "-C", str(root / "main"), "branch", "--format=%(refname:short)"],
                                capture_output=True, text=True).stdout.split()
-        # merged-branch is deleted by `git branch -d`, cherry by `-D`; in-use ones stay.
-        assert "merged-branch" not in heads and "cherry" not in heads
+        # merged-branch is deleted by `git branch -d`; cherry reads unmerged now and stays.
+        assert "merged-branch" not in heads and "cherry" in heads
         assert {"done", "ghost", "unmerged", "unmerged-branch", "dirty", "main", "outer",
-                "inner", "fresh", "mrgw"} <= set(heads)
+                "inner", "fresh", "mrgw", "midwork"} <= set(heads)
         assert (root / "outer" / ".cache" / "inner").is_dir()
         assert (root / "fresh").is_dir() and (root / "detached").is_dir()
+        assert (root / "midwork").is_dir()  # mid-rebase is at work, kept
         # The dumps sweep: aged stale pieces gone, the newest three days and the fresh
         # `.part` kept.
         dumps = root / "main" / "dumps"
@@ -517,8 +560,8 @@ class TestOnARealRepository:
         heads = subprocess.run(["git", "-C", str(root / "main"), "branch",
                                 "--format=%(refname:short)"],
                                capture_output=True, text=True).stdout.split()
-        assert {"done", "merged-branch", "cherry"}.isdisjoint(heads)
-        assert "ghost" in heads
+        assert {"done", "merged-branch"}.isdisjoint(heads)
+        assert "ghost" in heads and "cherry" in heads
 
 
 def fleet_stub(root: Path) -> Path:
@@ -597,7 +640,7 @@ class TestInteractive:
         # (no agent-fleet in this environment) and ghost's branch is KEPT, so nothing
         # fails.
         assert code == 0, out
-        assert "✓ merged-branch" in out and "✓ cherry" in out
+        assert "✓ merged-branch" in out and "KEEP  branch cherry" in out
         assert f"KEEP  branch ghost  checked out in {root}/ghost" in out
         assert (root / "done").is_dir()
         assert not (root / "main" / "dumps" / "fooddb-off-odbl-2026-01-01.json").exists()
@@ -658,9 +701,9 @@ class TestInteractive:
         assert r.returncode == 0
 
     def test_a_branch_tip_that_moved_during_the_prompt_is_not_deleted(self, tmp_path):
-        """With no stale worktree the printed plan is reused after the prompt: `branch -D`
-        judged one tip but deletes whatever the name points to when it runs. The guard
-        re-reads the tip and skips a branch that moved."""
+        """With no stale worktree the printed plan is reused after the prompt: a branch
+        delete judged one tip but deletes whatever the name points to when it runs. The
+        guard re-reads the tip and skips a branch that moved."""
         root = tmp_path.resolve()
 
         def git(cwd, *args):
@@ -679,17 +722,14 @@ class TestInteractive:
         git(main, "add", "-A")
         git(main, "commit", "-qm", "s")
         git(main, "push", "-q", "origin", "main")
-        # `sq`: cherry-picked onto main, checked out nowhere — DELETE by -D. Only main is
-        # a worktree, so nothing is stale and the prompt's plan is the one applied.
+        # `sq`: merged for real — its tip is an ancestor of main's, checked out nowhere,
+        # so DELETE by -d. Only main is a worktree, so nothing is stale and the prompt's
+        # plan is the one applied.
         git(main, "worktree", "add", "-q", "-b", "sq", str(root / "wt"))
         (root / "wt" / "w").write_text("w\n")
         git(root / "wt", "add", "w")
         git(root / "wt", "commit", "-qm", "w")
-        subprocess.run(
-            ["git", "-c", "user.name=t", "-c", "user.email=t@t",
-             "cherry-pick", git(root / "wt", "rev-parse", "HEAD").strip()],
-            cwd=main, capture_output=True, check=True,
-            env={**os.environ, "GIT_COMMITTER_DATE": "2000-01-01T00:00:00"})
+        git(main, "merge", "-q", "-m", "merge sq", "sq")
         git(main, "push", "-q", "origin", "main")
         git(main, "worktree", "remove", str(root / "wt"))
         moved = []
