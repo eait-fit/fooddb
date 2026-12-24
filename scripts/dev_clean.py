@@ -35,6 +35,12 @@ ALSO SWEPT (the issue's correction): what `dumps/` holds in a dev tree is regene
 half-written `.part` files, dump files beyond the newest `DUMP_KEEP` days, stale
 `fooddb-match-*` work dirs, anything a hand download left there — but ONLY a file at
 least a day old that no process holds open, rechecked the moment it goes.
+Orphan databases are the slot names plus ANY database ending in `__test` — named by
+hand or not — that no live worktree claims; open connections or a foreign or
+unreadable owner keep any of them, hand-made rows keep a dev database only, and a
+`__test` one goes with whatever it holds. The uv cache prune is advisory:
+a held `.lock` in the cache dir keeps it, and a prune that cannot run is reported
+but does not fail the clean.
 
 NEVER: the main checkout, its `fooddb` and `fooddb__test` databases and the `fooddb-pg18`
 and `fooddb_dumps` volumes, `data/` (tracked name lists — the size is shown, it is not
@@ -67,10 +73,16 @@ TEMP_MIN_AGE_SECONDS = 24 * 3600  # a dump/temp file must be at least a day old 
 SERVICE_NEEDLE = re.compile(r"(^|/)fooddb (serve|worker)( |$)")
 COMPOSE_PROJECT = os.environ.get("FOODDB_CLEAN_COMPOSE_PROJECT", "fooddb")
 PG_CONTAINER = os.environ.get("FOODDB_CLEAN_PG_CONTAINER", "fooddb-db")
+PG_USER = os.environ.get("FOODDB_CLEAN_PG_USER", "fooddb")
 # Test seam: with this set, every external resource (the shared Postgres, docker, the
 # machine-wide uv cache) answers SKIP — the filesystem plan still runs for real.
 NO_MACHINE = bool(os.environ.get("FOODDB_CLEAN_NO_MACHINE"))
-UV_PRUNE_TIMEOUT = 120
+# `uv cache prune` blocks on the cache's `.lock` file while another uv process runs —
+# that wait, not a slow prune, is what ate the first real run's 120 s. A held lock is
+# probed out before the step is ever listed (`--force` is never the answer: the lock
+# means another uv is using the cache). The limit that remains is for a genuinely
+# long prune of a big cache.
+UV_PRUNE_TIMEOUT = 600
 # ps and lsof print paths and commands; under an ASCII locale (ssh, a timer) they mangle
 # non-ASCII bytes, and a process rooted in such a path goes unseen. `UTF-8` is the name
 # macOS knows for what glibc calls C.UTF-8.
@@ -222,6 +234,13 @@ def rebase_branch(path: Path) -> str | None:
 
 # ── Databases (pure) ─────────────────────────────────────────────────────────
 
+@dataclass
+class Db:
+    bytes: int
+    owner: str | None     # the role datdba resolves to; None when it cannot be told
+    conns: int | None     # open connections; None when pg_stat_activity cannot be read
+
+
 def is_slot_db(name: str) -> bool:
     """A name `dev_env.py` can make for a worktree: `fooddb_<slug>` with no `__` in the slug
     (the slug folds every run of separators to one `_`), plus the `__test` suffix. Anything
@@ -233,7 +252,12 @@ def is_slot_db(name: str) -> bool:
 
 
 def orphan_dbs(candidates: list[str], live: set[str]) -> list[str]:
-    return [d for d in candidates if is_slot_db(d) and d not in live]
+    """Orphans: slot-shaped names, plus ANY database ending in `__test` — one named by
+    hand has no `fooddb_` prefix but is a test database all the same — that no live
+    worktree claims. The main pair is refused by name whatever the listing said."""
+    return [d for d in candidates
+            if (is_slot_db(d) or d.endswith("__test")) and d not in live
+            and d not in NEVER_DB]
 
 
 # The tables a person can write: merges decided by a reviewer (`by` is set), link refusals,
@@ -254,7 +278,7 @@ def db_human_rows(db: str) -> dict[str, int] | None:
     """Hand-made row counts per table, or None when the database cannot be asked.
     A table the schema predates counts -1; only tables that exist are counted, because a
     `from missing_table` fails at parse time even behind a guard."""
-    psql = ["docker", "exec", "-i", PG_CONTAINER, "psql", "-XqtA", "-U", "fooddb", "-d", db]
+    psql = ["docker", "exec", "-i", PG_CONTAINER, "psql", "-XqtA", "-U", PG_USER, "-d", db]
     names = "union all ".join(f"select '{t}'" for t in HAND_TABLES)
     out = sh([*psql, "-c",
               f"select t, to_regclass(t) is not null from ({names}) v(t)"], cwd=ROOT)
@@ -270,9 +294,19 @@ def db_human_rows(db: str) -> dict[str, int] | None:
     return {t: rows.get(t, -1) for t in HAND_TABLES}
 
 
-def db_verdict(name: str, nbytes: int, human: dict[str, int] | None) -> tuple[bool, str]:
-    """(droppable, reason) for an orphan slot database. A dev database that could hold
-    hand-made work is a KEEP — the size is shown either way."""
+def db_verdict(name: str, db: Db, human: dict[str, int] | None) -> tuple[bool, str]:
+    """(droppable, reason) for an orphan database — a slot name or any `__test` name
+    no live worktree claims. Live connections or a foreign or unreadable owner keep
+    any of them; hand-made rows keep a dev database — a `__test` one is droppable
+    with whatever it holds. The size is shown either way."""
+    if db.conns is None:
+        return False, "its connections could not be counted — keeping it"
+    if db.conns:
+        return False, f"it has {db.conns} live connection{'s' if db.conns > 1 else ''} — keeping it"
+    if db.owner is None:
+        return False, "its owner could not be told — keeping it"
+    if db.owner != PG_USER:
+        return False, f"it is owned by {db.owner}, not {PG_USER} — keeping it"
     if name.endswith("__test"):
         return True, "no worktree names it; a test database"
     if human is None:
@@ -459,15 +493,30 @@ def pg_running() -> bool:
     return (out or "").strip() == "true"
 
 
-def pg_databases() -> dict[str, int] | None:
-    """Every `fooddb%` database on the shared server → bytes, or None when it cannot be asked."""
-    out = sh(["docker", "exec", "-i", PG_CONTAINER, "psql", "-XqtA", "-U", "fooddb",
+def pg_databases() -> dict[str, Db] | None:
+    """Every `fooddb%` database on the shared server — plus any database ending in
+    `__test`, named by hand or not — with size, owner and live-connection count,
+    or None when it cannot be asked."""
+    out = sh(["docker", "exec", "-i", PG_CONTAINER, "psql", "-XqtA", "-U", PG_USER,
               "-d", "postgres", "-c",
-              "select datname || ' ' || pg_database_size(datname) from pg_database "
-              "where datname like 'fooddb%' order by 1"])
+              "select d.datname, pg_get_userbyid(d.datdba), "
+              "pg_database_size(d.datname), count(a.datid) "
+              "from pg_database d left join pg_stat_activity a on a.datname = d.datname "
+              "where d.datname like 'fooddb%' or right(d.datname, 6) = '__test' "
+              "group by d.datname, d.datdba order by 1"])
     if out is None:
         return None
-    return {l.split(" ")[0]: int(l.split(" ")[1]) for l in out.splitlines() if " " in l}
+    dbs: dict[str, Db] = {}
+    for line in out.splitlines():
+        parts = line.split("|")
+        if len(parts) != 4:
+            continue
+        name, owner, nbytes, conns = parts
+        try:
+            dbs[name] = Db(int(nbytes), owner or None, int(conns))
+        except ValueError:
+            dbs[name] = Db(0, None, None)   # a row that reads funny keeps the database
+    return dbs
 
 
 def live_db_names(paths: list[Path]) -> set[str]:
@@ -531,7 +580,7 @@ def db_still_orphan(name: str) -> str | None:
     live = live_db_names([p for p, _ in trees if p.is_dir()])
     if name in live:
         return "a worktree now names it"
-    out = sh(["docker", "exec", "-i", PG_CONTAINER, "psql", "-XqtA", "-U", "fooddb",
+    out = sh(["docker", "exec", "-i", PG_CONTAINER, "psql", "-XqtA", "-U", PG_USER,
               "-d", "postgres", "-c",
               f"select count(*) from pg_stat_activity where datname = '{name}'"], cwd=ROOT)
     if out is None:
@@ -544,6 +593,48 @@ def db_still_orphan(name: str) -> str | None:
     return None
 
 
+def uv_cache_lock_blocker(udir: Path) -> str | None:
+    """Why `uv cache prune` cannot run: another uv process holds the cache's `.lock`
+    file (probed by taking it non-blocking — a lock we get is released by the close).
+    None means free to prune; a missing `.lock` file is free — uv creates it when it
+    takes the lock. A probe that cannot answer fails closed."""
+    import fcntl  # POSIX-only like the rest of this file (lsof, ps, docker)
+    try:
+        fd = os.open(udir / ".lock", os.O_RDWR)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return "the uv cache lock file could not be opened — keeping the cache"
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return "another uv process holds the cache lock — keeping the cache"
+    except OSError:
+        return "the uv cache lock could not be probed — keeping the cache"
+    finally:
+        os.close(fd)
+    return None
+
+
+def uv_prune_action(main: Path) -> Action:
+    """The uv cache sweep is opportunistic maintenance: a held lock is a KEEP, and a
+    prune that still cannot run is reported but never fails the clean — it removed
+    nothing the plan listed."""
+    if not shutil.which("uv"):
+        return Action("SKIP   uv cache  uv is not on PATH")
+    udir_lines = (sh(["uv", "cache", "dir"], cwd=main) or "").splitlines()
+    udir = udir_lines[0].strip() if udir_lines else ""
+    blocker = uv_cache_lock_blocker(Path(udir)) if udir else None
+    if blocker:
+        return Action(f"KEEP   uv cache prune  {blocker}")
+    ukb = du_kb(Path(udir)) if udir else None
+    return Action(
+        f"RUN    uv cache prune  unused entries in {udir}  [{size(ukb)}]", 0,
+        [Step("prune uv cache", ["uv", "cache", "prune"], main)],
+        advisory=True,
+        guard=(lambda: uv_cache_lock_blocker(Path(udir)) if udir else None))
+
+
 # ── The plan ─────────────────────────────────────────────────────────────────
 
 @dataclass
@@ -554,6 +645,8 @@ class Action:
     name: str = ""                # what its applied steps are reported as: `✓ <name>: <label>`
     guard: object = None          # () -> str | None: rechecked just before its steps run —
                                   # a non-None answer skips them, the world moved
+    advisory: bool = False        # maintenance, not a removal the plan listed: a skip or
+                                  # a failed step is reported but does not fail the run
 
 
 def plan_worktrees() -> tuple[list[Action], dict[str, bool], dict]:
@@ -675,14 +768,17 @@ def plan_rest(survivors: list[tuple[Path, str]], gone: list[tuple[Path, str]], f
         else:
             live = live_db_names([p for p, _ in survivors])
             for name in orphan_dbs(sorted(dbs), live):
-                nbytes = dbs[name]
-                droppable, reason = db_verdict(name, nbytes, db_human_rows(name))
+                db = dbs[name]
+                # Hand tables can hold work only a dev database would have; a `__test`
+                # one is droppable on its name alone and needs no probe.
+                human = None if name.endswith("__test") else db_human_rows(name)
+                droppable, reason = db_verdict(name, db, human)
                 verb = "DROP  " if droppable else "KEEP  "
                 db_acts.append(Action(
-                    f"{verb} database {name}  {reason}  [{size(nbytes // 1024)}]",
-                    nbytes // 1024 if droppable else None,
+                    f"{verb} database {name}  {reason}  [{size(db.bytes // 1024)}]",
+                    db.bytes // 1024 if droppable else None,
                     [Step(f"drop database {name}",
-                          ["docker", "exec", "-i", PG_CONTAINER, "psql", "-XqtA", "-U", "fooddb",
+                          ["docker", "exec", "-i", PG_CONTAINER, "psql", "-XqtA", "-U", PG_USER,
                            "-d", "postgres", "-c", f'drop database "{name}"'],
                           main)] if droppable else [],
                     name=name,
@@ -776,15 +872,8 @@ def plan_rest(survivors: list[tuple[Path, str]], gone: list[tuple[Path, str]], f
                                          guard=lambda t=tree, g=d: dumps_guard(t, g)))
     if NO_MACHINE:
         cache_acts.append(Action("SKIP   uv cache and docker prune  external resources off"))
-    elif shutil.which("uv"):
-        udir_lines = (sh(["uv", "cache", "dir"], cwd=main) or "").splitlines()
-        udir = udir_lines[0].strip() if udir_lines else ""
-        ukb = du_kb(Path(udir)) if udir else None
-        cache_acts.append(Action(
-            f"RUN    uv cache prune  unused entries in {udir}  [{size(ukb)}]", 0,
-            [Step("prune uv cache", ["uv", "cache", "prune"], main)]))
     else:
-        cache_acts.append(Action("SKIP   uv cache  uv is not on PATH"))
+        cache_acts.append(uv_prune_action(main))
     if docker_up():
         cache_acts.append(Action(
             f"RUN    docker image prune  dangling images of project {COMPOSE_PROJECT}", 0,
@@ -807,7 +896,9 @@ def run_step(s: Step) -> tuple[bool, str]:
     try:
         r = subprocess.run(s.cmd, cwd=s.cwd, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
-        return False, f"timed out after {timeout}s"
+        why = (" — the uv cache lock was taken or the prune was still running"
+               if s.cmd[0] == "uv" else "")
+        return False, f"timed out after {timeout}s{why}"
     tail = (r.stderr.strip() or r.stdout.strip()).splitlines()
     return r.returncode == 0, "" if r.returncode == 0 else (tail[-1] if tail else "failed")
 
@@ -824,7 +915,8 @@ def apply(actions: list[Action], yes: bool) -> tuple[int, int]:
             continue
         if a.guard and (why := a.guard()):
             print(f"    — {a.name or a.line}: skipped — {why} (the plan's verdict no longer holds)")
-            failed += 1
+            if not a.advisory:
+                failed += 1
             continue
         ok_all = True
         for s in a.steps:
@@ -834,7 +926,8 @@ def apply(actions: list[Action], yes: bool) -> tuple[int, int]:
                 line += f" — {note}"
             print(line)
             if not ok:
-                failed += 1
+                if not a.advisory:
+                    failed += 1
                 ok_all = False
                 break
         if ok_all and a.kb:

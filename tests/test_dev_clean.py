@@ -73,19 +73,59 @@ class TestSlotDatabases:
             assert not dev_clean.is_slot_db(other), other
 
     def test_db_verdict_keeps_hand_made_rows(self):
-        ok, why = dev_clean.db_verdict("fooddb_a", 1, {"merge_log": 2, "cannot_link": 0, "food_name": 0})
+        db = dev_clean.Db(bytes=1, owner="fooddb", conns=0)
+        ok, why = dev_clean.db_verdict("fooddb_a", db, {"merge_log": 2, "cannot_link": 0, "food_name": 0})
         assert not ok and "hand-made rows" in why and "merge_log: 2" in why
-        ok, why = dev_clean.db_verdict("fooddb_a", 1, None)
+        ok, why = dev_clean.db_verdict("fooddb_a", db, None)
         assert not ok and "could not be read" in why
-        ok, why = dev_clean.db_verdict("fooddb_a", 1, {"merge_log": 0, "cannot_link": 0, "food_name": 0})
+        ok, why = dev_clean.db_verdict("fooddb_a", db, {"merge_log": 0, "cannot_link": 0, "food_name": 0})
         assert ok and "empty" in why
-        ok, why = dev_clean.db_verdict("fooddb_a__test", 1, None)
+        ok, why = dev_clean.db_verdict("fooddb_a__test", db, None)
         assert ok and "test database" in why
+
+    def test_a_test_database_without_the_prefix_is_an_orphan_under_the_same_rules(self):
+        """Hand-named test databases (`orv204_r2_s2__test` and similar) end in `__test`
+        but have no `fooddb_` slot prefix: listed, and droppable on the same verdict —
+        but one in use, owned by another role, or unanswerable is a KEEP that says why."""
+        db = dev_clean.Db(bytes=1, owner="fooddb", conns=0)
+        ok, why = dev_clean.db_verdict("orv206_a__test", db, None)
+        assert ok and "test database" in why
+        ok, why = dev_clean.db_verdict("orv206_a__test", dev_clean.Db(1, "fooddb", 2), None)
+        assert not ok and "connection" in why
+        ok, why = dev_clean.db_verdict("orv206_a__test", dev_clean.Db(1, "eait", 0), None)
+        assert not ok and "owned by eait" in why
+        ok, why = dev_clean.db_verdict("orv206_a__test", dev_clean.Db(1, None, 0), None)
+        assert not ok and "owner" in why and "could not" in why
+        ok, why = dev_clean.db_verdict("orv206_a__test", dev_clean.Db(1, "fooddb", None), None)
+        assert not ok and "connections could not" in why
 
     def test_orphans_are_slot_databases_no_worktree_names(self):
         candidates = ["fooddb", "fooddb_a", "fooddb_a__test", "fooddb_b__test", "fooddb__gate_x"]
         live = {"fooddb_a", "fooddb_a__test"}
         assert dev_clean.orphan_dbs(candidates, live) == ["fooddb_b__test"]
+
+    def test_orphans_include_test_databases_named_by_hand(self):
+        candidates = ["fooddb", "fooddb_a", "orv204_r2_s2__test", "orv206_a__test",
+                      "scratch", "postgres"]
+        live = {"fooddb_a", "orv204_r2_s2__test"}
+        assert dev_clean.orphan_dbs(candidates, live) == ["orv206_a__test"]
+        # The main pair is never an orphan, even if no worktree's env names it.
+        assert dev_clean.orphan_dbs(["fooddb", "fooddb__test"], set()) == []
+
+    def test_pg_databases_lists_test_dbs_with_owner_and_connections(self, monkeypatch):
+        seen = []
+
+        def fake_sh(args, cwd=dev_clean.ROOT, env=None):
+            seen.append(" ".join(args))
+            return "orv206_a__test|fooddb|8192|0\nfooddb_a|eait|4096|2\n"
+
+        monkeypatch.setattr(dev_clean, "sh", fake_sh)
+        dbs = dev_clean.pg_databases()
+        assert "__test" in seen[0], "the query must list databases ending in __test"
+        assert dbs["orv206_a__test"].bytes == 8192
+        assert dbs["orv206_a__test"].owner == "fooddb"
+        assert dbs["orv206_a__test"].conns == 0
+        assert dbs["fooddb_a"].owner == "eait" and dbs["fooddb_a"].conns == 2
 
 
 class TestRetireSteps:
@@ -248,6 +288,68 @@ class TestLeftoverProcesses:
         gone = ["/repo/gone"]
         assert dev_clean.leftover_pids(procs, gone) == [
             (2, "fooddb worker rooted in retired worktree /repo/gone")]
+
+
+class TestUvCachePrune:
+    """`uv cache prune` waits on the cache's `.lock` file — a held lock, not a slow
+    prune, is what ate the first run's 120 s (proven on a held lock in a temp
+    UV_CACHE_DIR: prune blocked until killed; free, it finishes at once). The plan
+    names a held lock as a KEEP, never `--force`s it, and a prune that cannot run is
+    reported but does not fail the clean."""
+
+    def test_the_lock_probe_reads_a_held_lock(self, tmp_path):
+        import fcntl
+        fd = os.open(tmp_path / ".lock", os.O_CREAT | os.O_RDWR)
+        try:
+            assert dev_clean.uv_cache_lock_blocker(tmp_path) is None  # free
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            why = dev_clean.uv_cache_lock_blocker(tmp_path)
+            assert why is not None and "uv process" in why
+        finally:
+            os.close(fd)
+        assert dev_clean.uv_cache_lock_blocker(tmp_path) is None  # released
+
+    def test_a_missing_lock_file_is_free(self, tmp_path):
+        assert dev_clean.uv_cache_lock_blocker(tmp_path) is None
+
+    def test_a_held_lock_is_a_keep_line_a_free_one_a_run(self, tmp_path, monkeypatch):
+        import fcntl
+        monkeypatch.setattr(dev_clean.shutil, "which", lambda x: "/usr/bin/uv")
+        monkeypatch.setattr(dev_clean, "sh", lambda *a, **kw: f"{tmp_path}\n")
+        monkeypatch.setattr(dev_clean, "du_kb", lambda p: None)
+        a = dev_clean.uv_prune_action(tmp_path.parent)
+        assert a.line.startswith("RUN") and a.advisory and a.steps
+        fd = os.open(tmp_path / ".lock", os.O_CREAT | os.O_RDWR)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            a = dev_clean.uv_prune_action(tmp_path.parent)
+            assert a.line.startswith("KEEP") and "uv process" in a.line
+            assert not a.steps  # a KEEP has nothing to run
+        finally:
+            os.close(fd)
+
+    def test_the_timeout_message_names_the_lock(self, monkeypatch):
+        def boom(*a, **kw):
+            raise subprocess.TimeoutExpired("uv", dev_clean.UV_PRUNE_TIMEOUT)
+        monkeypatch.setattr(dev_clean.subprocess, "run", boom)
+        ok, note = dev_clean.run_step(
+            dev_clean.Step("prune uv cache", ["uv", "cache", "prune"], Path("/x")))
+        assert not ok and "lock" in note and str(dev_clean.UV_PRUNE_TIMEOUT) in note
+
+    def test_a_prune_that_cannot_run_does_not_fail_the_clean(self, capsys):
+        held = dev_clean.Action(
+            "RUN    uv cache prune", 0,
+            [dev_clean.Step("prune uv cache", ["false"], Path("/"))],
+            guard=lambda: "another uv process holds the cache lock",
+            advisory=True)
+        freed, failed = dev_clean.apply([held], True)
+        assert failed == 0 and "skipped" in capsys.readouterr().out
+        errored = dev_clean.Action(
+            "RUN    uv cache prune", 0,
+            [dev_clean.Step("prune uv cache", ["false"], Path("/"))],
+            advisory=True)
+        freed, failed = dev_clean.apply([errored], True)
+        assert failed == 0 and "✗" in capsys.readouterr().out
 
 
 def make_repo(root: Path) -> Path:
