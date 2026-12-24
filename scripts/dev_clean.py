@@ -11,18 +11,23 @@ host reads both the same way. What is kept is the part this repo has: worktrees,
 their databases and their caches. Simulators, DerivedData and Maestro runs do not exist here.
 
 STALE needs ALL of: not the main checkout, not the one you stand in, a clean tree (untracked
-files count, ignored ones do not), no process rooted in it other than its own `./dev` services,
-every commit on a remote, and merged — the tip on origin/main, every patch in it (a squash
-leaves no ancestry), or its PR merged or closed. A question that cannot be answered is a KEEP:
+files count, ignored ones do not), no process rooted in it at all — its own `./dev` stack
+included, since the fleet's retire stops those and nothing here may call them safe — every
+commit on a remote, and merged: the tip on origin/main, every patch in it (a squash leaves
+no ancestry), or its PR merged or closed. A question that cannot be answered is a KEEP:
 "git did not answer" and "nothing to lose" must not resolve the same way when the next step
 drops a database.
 
 A STALE worktree is retired BY THE FLEET: the only step is `agent-fleet retire --worktree`,
 which owns the dirty/live/env/proof checks and removes only trees it can prove the fleet
-made. Where `agent-fleet` is not installed the tree is only named — retire it by hand.
+made. Where `agent-fleet` is not installed the tree is only named — retire it by hand. A
+tree whose directory is gone is only a registration: the fleet's retire answers "was
+already retired" and removes nothing, so it is named for a hand to prune and its branch
+stays checked out.
 This script never runs `git worktree remove`, never kills a process and never stashes:
-a leftover pid is LEAVE-d for a hand, and a branch goes by `git branch -d` (or `-D` for
-a squash merge), which refuse a branch anything still holds.
+a leftover pid is LEAVE-d for a hand, and a branch goes by `git branch -d` where its tip
+is an ancestor of origin/main and `-D` where only cherry or a merged PR proves the merge —
+the tip is re-read the moment before either, and git refuses a branch anything still holds.
 
 ALSO SWEPT (the issue's correction): what `dumps/` holds in a dev tree is regenerable —
 half-written `.part` files, dump files beyond the newest `DUMP_KEEP` days, stale
@@ -106,7 +111,7 @@ def repo_worktrees() -> list[tuple[Path, str]]:
 class Facts:
     blocker: str | None
     exists: bool
-    procs: list[str] | None       # rooted in the tree, not its own ./dev services; None = unreadable
+    procs: list[str] | None       # rooted in the tree; None = unreadable
     merged: str | None            # why it is merged, or None
     unpushed: int | None          # commits on no remote; None = unreadable
     note: str | None = None       # a better KEEP reason than "unmerged" (open PR, untouched tree)
@@ -185,13 +190,16 @@ def orphan_dbs(candidates: list[str], live: set[str]) -> list[str]:
 
 
 # The tables a person can write: merges decided by a reviewer (`by` is set), link refusals,
-# names that did not come out of the `mt` pipeline. Fetched data, automatic merges and
+# names that did not come out of the `mt` pipeline, hand-review of an observation, and a
+# group verdict a reviewer made (`groups.decide` writes no merge_log row for `refused` —
+# this table is the only place that decision exists). Fetched data, automatic merges and
 # dev-stack rows (accounts, keys, admin audit) are regenerable or routine — not this check.
 HAND_TABLES = {
     "merge_log": '"by" is not null',
     "cannot_link": "true",
     "food_name": "origin <> 'mt'",
     "observation": "reviewed_by is not null",
+    "product_group": "decided_by is not null",
 }
 
 
@@ -247,6 +255,17 @@ def branch_reason(name: str, tip: str, checked_out: dict[str, str],
     return None
 
 
+def branch_tip_still(main: Path, name: str, tip: str) -> str | None:
+    """Rechecked just before `git branch -d/-D` runs: the merged verdict was for THIS tip —
+    a branch that gained a commit while the plan waited is not the branch it judged."""
+    out = sh(["git", "-C", str(main), "rev-parse", "--verify", f"refs/heads/{name}"])
+    if out is None:
+        return "its tip could not be re-read"
+    if out.strip() != tip:
+        return "its tip moved since the plan was made"
+    return None
+
+
 # ── Leftover processes (pure) ────────────────────────────────────────────────
 
 def leftover_pids(procs: list[tuple[int, str, str]], gone_roots: list[str],
@@ -276,8 +295,10 @@ class Step:
 def retire_steps(path: Path, here: Path) -> list[Step]:
     """A finished worktree is retired BY THE FLEET — `agent-fleet retire --worktree` owns
     the dirty/live/env/database checks and only fires on a tree it can prove it made.
-    Without the fleet this command names the tree and removes nothing of it."""
-    if NO_MACHINE or shutil.which("agent-fleet") is None:
+    Without the fleet this command names the tree and removes nothing of it. A tree whose
+    directory is gone is only a registration: the fleet answers "was already retired" and
+    removes nothing, so it gets no step — a hand prunes it, and its branch stays."""
+    if not path.is_dir() or NO_MACHINE or shutil.which("agent-fleet") is None:
         return []
     return [Step("retire the worktree through agent-fleet",
                  ["agent-fleet", "retire", "--worktree", str(path)], here)]
@@ -309,32 +330,6 @@ def process_table() -> dict[int, tuple[int, str]]:
         if m:
             out[int(m[1])] = (int(m[2]), m[3])
     return out
-
-
-def own_service_pids(path: Path, ps: dict[int, tuple[int, str]],
-                     dirs: dict[int, str] | None) -> set[int]:
-    """The tree's live `./dev` services and everything under them: `./dev down` stops those.
-    A pidfile is never trusted on its own — the pid must be alive, run the service needle,
-    AND be rooted in this tree, or a recycled pid excuses an agent's shell."""
-    own = set()
-    if dirs is not None:
-        for pidfile in (path / ".dev").glob("*.pid"):
-            try:
-                pid = int(pidfile.read_text().strip())
-            except (OSError, ValueError):
-                continue
-            cwd = dirs.get(pid, "")
-            if SERVICE_NEEDLE.search(ps.get(pid, (0, ""))[1]) and \
-                    (cwd == str(path) or cwd.startswith(str(path) + "/")):
-                own.add(pid)
-    grew = True
-    while grew:
-        grew = False
-        for pid, (ppid, _cmd) in ps.items():
-            if ppid in own and pid not in own:
-                own.add(pid)
-                grew = True
-    return own
 
 
 def slug_of(path: Path) -> str | None:
@@ -541,11 +536,10 @@ def plan_worktrees() -> tuple[list[Action], dict[str, bool], dict]:
     for path, branch in trees:
         exists = path.is_dir()
         blocker = retire_blocker(path, exists, main, cwd, all_paths)
-        own = own_service_pids(path, ps, dirs) if exists and not blocker else set()
         procs = None if (blocker or not exists or dirs is None) else [
             f"pid {p} {ps.get(p, (0, '?'))[1].split()[0].split('/')[-1]}"
             for p, d in dirs.items()
-            if p != os.getpid() and p not in own
+            if p != os.getpid()
             and (d == str(path) or d.startswith(str(path) + "/"))]
         merged, note = (None, None) if (blocker or not exists) else merged_reason(path, branch, prs)
         unpushed = None if (blocker or not exists) else unpushed_count(path)
@@ -560,19 +554,25 @@ def plan_worktrees() -> tuple[list[Action], dict[str, bool], dict]:
         if kb is not None:
             line += f"  [{size(kb)}]"
         if not steps:
-            line += "  — no agent-fleet here; retire it by hand"
+            line += ("  — only a registration left; prune it by hand" if not exists
+                     else "  — no agent-fleet here; retire it by hand")
         actions.append(Action(line, kb, steps, name=branch or path.name))
     return actions, stale, facts
 
 
-def plan_rest(survivors: list[tuple[Path, str]], gone_roots: list[str], facts: dict) -> list[tuple[str, list[Action]]]:
+def plan_rest(survivors: list[tuple[Path, str]], gone: list[tuple[Path, str]], facts: dict) -> list[tuple[str, list[Action]]]:
     """Branches, databases, leftover processes and caches, decided on the world AFTER the
-    worktree pass — the survivors in dry mode are the trees the verdicts kept."""
+    worktree pass — the survivors in dry mode are the trees the verdicts kept. `gone` is
+    the STALE trees whose directories are already gone: still registered, so they keep
+    their branches and still mark roots for leftover-process naming."""
     main: Path = facts["main"]
     prs, ps, dirs = facts["prs"], facts["ps"], facts["dirs"]
+    gone_roots = [str(p) for p, _ in gone]
     sections: list[tuple[str, list[Action]]] = []
 
-    checked = {b: str(p) for p, b in survivors if b}
+    # A gone tree is still registered, so its branch is still checked out — naming the
+    # registration for a hand must not open the door to deleting the branch under it.
+    checked = {b: str(p) for p, b in [*survivors, *gone] if b}
     refs = sh(["git", "-C", str(main), "for-each-ref",
                "--format=%(refname:short) %(objectname)", "refs/heads"]) or ""
     on_main = set((sh(["git", "-C", str(main), "for-each-ref", "--merged", "origin/main",
@@ -601,15 +601,17 @@ def plan_rest(survivors: list[tuple[Path, str]], gone_roots: list[str], facts: d
         merged_pr = pr[0] if pr and pr[1] == "merged" and pr[2] == tip else None
         reason = branch_reason(name, tip, checked, name in on_main, cherry_clean, merged_pr)
         if reason:
-            # `branch -d` for git-merged tips; `-D` where only the PR proves the squash
-            # merge — both refuse a branch checked out or rebased in any worktree.
-            flag = "-D" if merged_pr is not None and not (name in on_main or cherry_clean) \
-                else "-d"
+            # `-d` only where the tip is an ancestor of origin/main — it refuses the
+            # cherry- and PR-merged tips, which go by `-D`. Either way the tip is re-read
+            # the moment before: the verdict was for THIS commit, and a branch that moved
+            # while the plan waited is skipped, not deleted.
+            flag = "-d" if name in on_main else "-D"
             branch_acts.append(Action(
                 f"DELETE branch {name}  {reason}", 0,
                 [Step(f"delete branch {name}",
                       ["git", "-C", str(main), "branch", flag, name], main)],
-                name=name))
+                name=name,
+                guard=lambda n=name, t=tip: branch_tip_still(main, n, t)))
         else:
             why = f"its PR #{pr[0]} was closed unmerged" if pr else "unmerged"
             branch_acts.append(Action(f"KEEP  branch {name}  {why}"))
@@ -823,8 +825,9 @@ def cmd_clean(yes: bool) -> int:
     if not yes:
         # The plan a person (or a dry run) sees is computed on the world as it stands:
         # kept trees survive, nothing is gone that is not gone already.
-        survivors = [(p, b) for p, b in dev_env.worktrees() if not stale.get(str(p))]
-        gone = [p for p, s in stale.items() if s and not Path(p).is_dir()]
+        trees = dev_env.worktrees()
+        survivors = [(p, b) for p, b in trees if not stale.get(str(p))]
+        gone = [(p, b) for p, b in trees if stale.get(str(p)) and not p.is_dir()]
         rest = plan_rest(survivors, gone, facts)
         for section, acts in rest:
             print(f"\n{section}")
@@ -850,8 +853,9 @@ def cmd_clean(yes: bool) -> int:
     # leaves — a retired tree's branch and databases only then read as done and orphaned.
     # The process facts are re-taken too: the retires just changed who runs where.
     freed, failed = apply(actions, True)
-    survivors = [(p, b) for p, b in dev_env.worktrees() if p.is_dir()]
-    gone = [p for p, s in stale.items() if s and not Path(p).is_dir()]
+    trees = dev_env.worktrees()
+    survivors = [(p, b) for p, b in trees if p.is_dir()]
+    gone = [(p, b) for p, b in trees if stale.get(str(p)) and not p.is_dir()]
     if rest is None or any(stale.values()):
         facts["dirs"], facts["ps"] = cwds(), process_table()
         rest = plan_rest(survivors, gone, facts)

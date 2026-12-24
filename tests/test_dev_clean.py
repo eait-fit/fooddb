@@ -90,42 +90,53 @@ class TestSlotDatabases:
 
 class TestRetireSteps:
     """A finished worktree is the fleet's to retire: the only step is
-    `agent-fleet retire --worktree`, and without the fleet there is no step at all."""
+    `agent-fleet retire --worktree`, and without the fleet there is no step at all.
+    A tree whose directory is gone gets no step either — the real retire answers
+    "was already retired" and removes nothing, so the registration is named only."""
 
-    def test_the_fleet_retires_it(self, monkeypatch):
+    def test_the_fleet_retires_it(self, monkeypatch, tmp_path):
         monkeypatch.setattr(dev_clean, "NO_MACHINE", False)
         monkeypatch.setattr(dev_clean.shutil, "which", lambda x: "/usr/bin/agent-fleet")
-        steps = dev_clean.retire_steps(Path("/repo/done"), Path("/repo/main"))
+        steps = dev_clean.retire_steps(tmp_path, Path("/repo/main"))
         assert [s.cmd for s in steps] == [
-            ["agent-fleet", "retire", "--worktree", "/repo/done"]]
+            ["agent-fleet", "retire", "--worktree", str(tmp_path)]]
 
-    def test_no_fleet_means_only_a_name(self, monkeypatch):
+    def test_a_gone_directory_is_named_only(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(dev_clean, "NO_MACHINE", False)
+        monkeypatch.setattr(dev_clean.shutil, "which", lambda x: "/usr/bin/agent-fleet")
+        assert dev_clean.retire_steps(tmp_path / "gone", Path("/repo/main")) == []
+
+    def test_no_fleet_means_only_a_name(self, monkeypatch, tmp_path):
         monkeypatch.setattr(dev_clean, "NO_MACHINE", False)
         monkeypatch.setattr(dev_clean.shutil, "which", lambda x: None)
-        assert dev_clean.retire_steps(Path("/repo/done"), Path("/repo/main")) == []
+        assert dev_clean.retire_steps(tmp_path, Path("/repo/main")) == []
         monkeypatch.setattr(dev_clean, "NO_MACHINE", True)
         monkeypatch.setattr(dev_clean.shutil, "which", lambda x: "/usr/bin/agent-fleet")
-        assert dev_clean.retire_steps(Path("/repo/done"), Path("/repo/main")) == []
+        assert dev_clean.retire_steps(tmp_path, Path("/repo/main")) == []
 
 
-class TestPidfiles:
-    """A pidfile is never trusted on its own — dev.sh's rule: alive + this service +
-    this worktree. A stale file that names a recycled pid excuses nothing."""
+class TestLastStepGuards:
+    """The checks re-run the moment before a destructive step — the world can have moved
+    while the plan waited for an answer."""
 
-    def test_a_stale_pidfile_excuses_nothing(self, tmp_path):
-        wt = tmp_path / "wt"
-        (wt / ".dev").mkdir(parents=True)
-        (wt / ".dev" / "worker.pid").write_text("7")
-        ps = {7: (1, "sleep 60"), 8: (1, "fooddb serve"), 9: (8, "uv run x")}
-        dirs = {7: str(wt), 8: str(wt), 9: str(wt)}
-        # 7's cmd is not the service needle: its pidfile excuses nothing.
-        assert dev_clean.own_service_pids(wt, ps, dirs) == set()
-        # A verified service excuses itself and its children.
-        (wt / ".dev" / "worker.pid").write_text("8")
-        assert dev_clean.own_service_pids(wt, ps, dirs) == {8, 9}
-        # ...but only while it is rooted in THIS tree.
-        assert dev_clean.own_service_pids(
-            wt, ps, {**dirs, 8: "/repo/other", 9: str(wt)}) == set()
+    def test_a_branch_tip_is_re_read_before_the_delete(self, repo):
+        main = repo / "main"
+        tip = subprocess.run(
+            ["git", "-C", str(main), "rev-parse", "refs/heads/merged-branch"],
+            capture_output=True, text=True).stdout.strip()
+        assert dev_clean.branch_tip_still(main, "merged-branch", tip) is None
+        assert "moved" in dev_clean.branch_tip_still(main, "merged-branch", "0" * 40)
+        assert "could not be re-read" in dev_clean.branch_tip_still(main, "nosuch", tip)
+
+    def test_hand_tables_cover_a_reviewers_group_decisions(self, monkeypatch):
+        """A refused group exists ONLY as product_group.decided_by — groups.decide writes
+        no merge_log row for it — so the hand-made probe must ask that table."""
+        queries = []
+        monkeypatch.setattr(dev_clean, "sh",
+                            lambda args, cwd=dev_clean.ROOT: queries.append(" ".join(args)) or "")
+        dev_clean.db_human_rows("fooddb_x")
+        assert "product_group" in queries[0]
+        assert dev_clean.HAND_TABLES["product_group"] == "decided_by is not null"
 
     def test_the_main_databases_are_refused_by_name(self):
         # Whatever the plan said, the last step before a drop refuses these.
@@ -162,13 +173,6 @@ class TestPidfiles:
         f2 = tmp_path / "fresh.part"
         f2.write_text("x")
         assert dev_clean.dumps_guard("/repo/wt", f2) == "younger than a day now"
-
-    def test_no_cwd_answer_means_no_excused_pids(self, tmp_path):
-        wt = tmp_path / "wt"
-        (wt / ".dev").mkdir(parents=True)
-        (wt / ".dev" / "worker.pid").write_text("8")
-        ps = {8: (1, "fooddb serve")}
-        assert dev_clean.own_service_pids(wt, ps, None) == set()
 
 
 class TestMergedReason:
@@ -333,6 +337,22 @@ def make_repo(root: Path) -> Path:
     # And an unmerged one.
     git(main, "branch", "unmerged-branch", "unmerged")
 
+    # A squash-merge lookalike with no PR: its one commit was cherry-picked onto main, so
+    # `git cherry` clears it but its tip is no ancestor — `branch -d` would refuse it.
+    git(main, "worktree", "add", "-q", "-b", "cherry", str(root / "cherrywt"))
+    (root / "cherrywt" / "c").write_text("c\n")
+    git(root / "cherrywt", "add", "c")
+    git(root / "cherrywt", "commit", "-qm", "c")
+    tip = git(root / "cherrywt", "rev-parse", "HEAD").strip()
+    # A distinct committer date: identical tree+parent+message+second would give the pick
+    # the SAME sha, and the branch would read as an ancestor instead of cherry-clean.
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", "cherry-pick", tip],
+        cwd=main, capture_output=True, check=True,
+        env={**os.environ, "GIT_COMMITTER_DATE": "2000-01-01T00:00:00"})
+    git(main, "push", "-q", "origin", "main")
+    git(main, "worktree", "remove", "--force", str(root / "cherrywt"))
+
     return root
 
 
@@ -375,7 +395,12 @@ class TestOnARealRepository:
         assert f"KEEP  {root}/fresh" in out and "no work of its own" in out
         assert f"KEEP  {root}/detached" in out and "unpushed" in out
         assert "KEEP  branch main" in out
+        # ghost's registration still stands, so its branch is still checked out — named
+        # for a hand, not deleted under it.
+        assert f"KEEP  branch ghost  checked out in {root}/ghost" in out
         assert "DELETE branch merged-branch" in out
+        # cherry's patch is on main but its tip is no ancestor: DELETE, via -D.
+        assert "DELETE branch cherry" in out and "every commit is in origin/main" in out
         assert "KEEP  branch unmerged-branch" in out
         # Its merge commit alone adds a file — cherry cannot see that work.
         assert "KEEP  branch mrgw" in out and "DELETE branch mrgw" not in out
@@ -400,17 +425,18 @@ class TestOnARealRepository:
     def test_apply(self, fresh_repo):
         root = fresh_repo
         code, out = clean(root, "--yes")
-        # No fleet in the test environment: stale trees are named, never removed — and
-        # `ghost`'s branch survives because `git branch -d` itself refuses a branch a
-        # registered worktree still holds. That refusal is the mechanism, not a bug.
-        assert code == 1 and "cannot delete branch 'ghost'" in out
+        # No fleet in the test environment: stale trees are named, never removed. ghost's
+        # registration still holds its branch — it is KEPT, no delete is ever attempted.
+        assert code == 0, out
+        assert f"KEEP  branch ghost  checked out in {root}/ghost" in out
+        assert "cannot delete branch" not in out
         assert (root / "done").is_dir() and "retire it by hand" in out
         assert (root / "dirty" / "new").exists()
         assert (root / "unmerged").is_dir()
         heads = subprocess.run(["git", "-C", str(root / "main"), "branch", "--format=%(refname:short)"],
                                capture_output=True, text=True).stdout.split()
-        # merged-branch is deleted by `git branch -d`; everything in use stays.
-        assert "merged-branch" not in heads
+        # merged-branch is deleted by `git branch -d`, cherry by `-D`; in-use ones stay.
+        assert "merged-branch" not in heads and "cherry" not in heads
         assert {"done", "ghost", "unmerged", "unmerged-branch", "dirty", "main", "outer",
                 "inner", "fresh", "mrgw"} <= set(heads)
         assert (root / "outer" / ".cache" / "inner").is_dir()
@@ -450,6 +476,24 @@ class TestOnARealRepository:
         assert f"KEEP   {dumps}" in out and "a process is running" in out
         assert (dumps / "x.part").exists()
 
+    def test_its_own_dev_stack_keeps_a_worktree(self, fresh_repo):
+        """A merged, clean, pushed tree whose `./dev` stack is still running is a KEEP:
+        the fleet's retire stops the stack — nothing here may call it safe to take down,
+        pidfile or no pidfile."""
+        root = fresh_repo
+        done = root / "done"
+        (done / ".dev").mkdir()
+        proc = subprocess.Popen(
+            ["bash", "-c", 'exec -a "fooddb serve" sleep 300'], cwd=done)
+        (done / ".dev" / "serve.pid").write_text(str(proc.pid))
+        try:
+            code, out = clean(root)
+        finally:
+            proc.terminate()
+            proc.wait()
+        assert code == 0, out
+        assert f"KEEP  {done}" in out and "live process" in out
+
     def test_the_fleet_retires_a_stale_tree(self, fresh_repo):
         """With `agent-fleet` on PATH, a stale tree's one step is the fleet's retire —
         a hand-made stub binary records the call."""
@@ -463,6 +507,9 @@ class TestOnARealRepository:
         assert r.returncode == 0, r.stdout + r.stderr
         calls = (root / "fleet.log").read_text()
         assert f"agent-fleet retire --worktree {root}/done" in calls
+        # A gone tree is only a registration: the fleet is never asked about it (the real
+        # retire would answer "was already retired" and clear nothing), its branch stays.
+        assert f"retire --worktree {root}/ghost" not in calls
         assert "✓ done: retire the worktree through agent-fleet" in r.stdout
         # The tree's own removal stays the fleet's — this script never deletes it;
         # its branch then goes with the tree the fleet took away.
@@ -470,7 +517,8 @@ class TestOnARealRepository:
         heads = subprocess.run(["git", "-C", str(root / "main"), "branch",
                                 "--format=%(refname:short)"],
                                capture_output=True, text=True).stdout.split()
-        assert {"done", "ghost", "merged-branch"}.isdisjoint(heads)
+        assert {"done", "merged-branch", "cherry"}.isdisjoint(heads)
+        assert "ghost" in heads
 
 
 def fleet_stub(root: Path) -> Path:
@@ -483,6 +531,9 @@ def fleet_stub(root: Path) -> Path:
     (stubdir / "agent-fleet").write_text(
         f'#!/bin/sh\necho "agent-fleet $*" >> "{root}/fleet.log"\n'
         '[ "$1" = retire ] && [ "$2" = --worktree ] || exit 1\n'
+        # A missing directory is a registration the fleet did not retire — the real
+        # command answers so and removes nothing; the stub must answer the same.
+        '[ -d "$3" ] || { echo "was already retired"; exit 0; }\n'
         '[ -n "$(git -C "$3" status --porcelain 2>/dev/null)" ] && {\n'
         '  echo "refusing: the worktree is dirty" >&2; exit 1; }\n'
         'git -C "$(dirname "$3")/main" worktree remove --force "$3"\n')
@@ -542,11 +593,12 @@ class TestInteractive:
         root = fresh_repo
         code, out = in_pty(root, b"y\n")
         assert "apply all of it?" in out
-        # The branch delete and the dumps sweep applied; the stale trees were only named
-        # (no agent-fleet in this environment — the fleet retires them), so `git branch
-        # -d` refuses `ghost`'s branch itself: the one refusal, not a script failure.
-        assert code == 1 and "cannot delete branch 'ghost'" in out
-        assert "✓ merged-branch" in out
+        # The branch deletes and the dumps sweep applied; the stale trees were only named
+        # (no agent-fleet in this environment) and ghost's branch is KEPT, so nothing
+        # fails.
+        assert code == 0, out
+        assert "✓ merged-branch" in out and "✓ cherry" in out
+        assert f"KEEP  branch ghost  checked out in {root}/ghost" in out
         assert (root / "done").is_dir()
         assert not (root / "main" / "dumps" / "fooddb-off-odbl-2026-01-01.json").exists()
 
@@ -596,12 +648,64 @@ class TestInteractive:
                  str(root / "wt2"), "merged-branch"], check=True, capture_output=True)
 
         code, out = in_pty(root, b"y\n", on_prompt=add_wt)
-        # `merged-branch` was re-verdicted KEEP the moment wt2 took it; `ghost`'s own
-        # branch is refused by `git branch -d` — the only failure, and by git's hand.
-        assert code == 1 and "cannot delete branch 'ghost'" in out
+        # `merged-branch` was re-verdicted KEEP the moment wt2 took it.
+        assert code == 0, out
         assert f"KEEP  branch merged-branch  checked out in {root}/wt2" in out
         # The second plan sees wt2 holding merged-branch: KEEP, no delete was ever listed.
         assert (root / "wt2").is_dir()
         r = subprocess.run(["git", "-C", str(root / "main"), "rev-parse", "--verify",
                             "refs/heads/merged-branch"], capture_output=True)
         assert r.returncode == 0
+
+    def test_a_branch_tip_that_moved_during_the_prompt_is_not_deleted(self, tmp_path):
+        """With no stale worktree the printed plan is reused after the prompt: `branch -D`
+        judged one tip but deletes whatever the name points to when it runs. The guard
+        re-reads the tip and skips a branch that moved."""
+        root = tmp_path.resolve()
+
+        def git(cwd, *args):
+            r = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                               cwd=cwd, capture_output=True, text=True)
+            assert r.returncode == 0, f"git {args}: {r.stderr}"
+            return r.stdout
+
+        git(root, "init", "-q", "--bare", "-b", "main", "origin.git")
+        git(root, "clone", "-q", "origin.git", "main")
+        main = root / "main"
+        scripts = Path(__file__).parents[1] / "scripts"
+        (main / "scripts").mkdir()
+        for f in ("dev_clean.py", "dev_env.py"):
+            shutil.copy(scripts / f, main / "scripts" / f)
+        git(main, "add", "-A")
+        git(main, "commit", "-qm", "s")
+        git(main, "push", "-q", "origin", "main")
+        # `sq`: cherry-picked onto main, checked out nowhere — DELETE by -D. Only main is
+        # a worktree, so nothing is stale and the prompt's plan is the one applied.
+        git(main, "worktree", "add", "-q", "-b", "sq", str(root / "wt"))
+        (root / "wt" / "w").write_text("w\n")
+        git(root / "wt", "add", "w")
+        git(root / "wt", "commit", "-qm", "w")
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t",
+             "cherry-pick", git(root / "wt", "rev-parse", "HEAD").strip()],
+            cwd=main, capture_output=True, check=True,
+            env={**os.environ, "GIT_COMMITTER_DATE": "2000-01-01T00:00:00"})
+        git(main, "push", "-q", "origin", "main")
+        git(main, "worktree", "remove", str(root / "wt"))
+        moved = []
+
+        def move():
+            git(main, "worktree", "add", "-q", str(root / "wt"), "sq")
+            (root / "wt" / "late").write_text("late\n")
+            git(root / "wt", "add", "late")
+            git(root / "wt", "commit", "-qm", "late")
+            moved.append(git(root / "wt", "rev-parse", "HEAD").strip())
+            git(main, "worktree", "remove", "--force", str(root / "wt"))
+
+        code, out = in_pty(root, b"y\n", on_prompt=move)
+        assert "DELETE branch sq" in out
+        assert "skipped" in out and "its tip moved" in out
+        assert code == 1
+        still = subprocess.run(["git", "-C", str(main), "rev-parse",
+                                "refs/heads/sq"], capture_output=True, text=True)
+        assert still.returncode == 0 and still.stdout.strip() == moved[0]
