@@ -63,4 +63,6 @@ th[data-sort="desc"]::after { content: " \2193"; opacity: .9; }
 @media (max-width: 767.98px) {
   .card .table { display: block; overflow-x: auto; }
   code { overflow-wrap: anywhere; }
+  .d-flex:has(> .filter-sidebar-col) { flex-wrap: wrap; }
+  .filter-sidebar-col { width: 100%; }
 }
