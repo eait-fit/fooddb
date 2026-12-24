@@ -1953,6 +1953,50 @@ def test_a_national_table_is_served_with_its_licence_and_attribution():
     assert product("ciqual:25600")["seals"]["licence"] == "CC-BY-4.0"
 
 
+def test_a_source_moving_licence_retags_the_stored_rows_and_the_snapshot(monkeypatch):
+    """#200: the CIQUAL move to Zenodo retagged the table etalab-2.0 → CC-BY-4.0. On a database that
+    already holds it, the re-ingest must move the stored rows and what the snapshot serves, or a
+    product's fields and its attribution contradict each other."""
+    from dataclasses import replace
+    from pathlib import Path
+
+    from sqlalchemy import text
+
+    from fooddb import ingest
+    from fooddb.db import engine
+    from fooddb.fetchers import ciqual
+
+    xlsx = Path(__file__).parent / "fixtures" / "ciqual.xlsx"
+    at = datetime(2025, 11, 3, tzinfo=UTC)
+    native = {"24999": "Dessert (aliment moyen)"}
+    ingest.run("ciqual", "r1", [replace(r, licence="etalab-2.0")
+                                for r in ciqual.records(xlsx, at, native)], code="1")
+    build_on(monkeypatch, "2026-10-01")
+    with engine().connect() as conn:
+        pid = "select product_id from food where id = 'ciqual:24999'"
+        assert conn.execute(text(f"select licence from food where id = 'ciqual:24999'")).scalar() == "etalab-2.0"
+        assert conn.execute(text(f"select licence from food_name where food_id = 'ciqual:24999'")).scalar() == "etalab-2.0"
+        assert conn.execute(text(f"select distinct licence from snapshot_value where product_id = ({pid})")
+                            ).scalars().all() == ["etalab-2.0"]
+
+    assert ingest.run("ciqual", "r2", ciqual.records(xlsx, at, native), code="2") == (3, 30)
+    p = product("ciqual:24999")
+    assert p["name"]["licence"] == "CC-BY-4.0"
+    assert p["attribution"] == [{"source": "ciqual", "licence": "CC-BY-4.0", "text": ciqual.ATTRIBUTION}]
+    assert p["per_100"]["CHOAVL"]["licence"] == "etalab-2.0"  # the snapshot holds until the next build
+    with engine().connect() as conn:
+        assert conn.execute(text("select licence from food_name where food_id = 'ciqual:24999'")
+                            ).scalar() == "CC-BY-4.0"
+    # The observation inserts dirty the products, so the next build serves the new tag too.
+    build_on(monkeypatch, "2026-10-02")
+    assert product("ciqual:24999")["per_100"]["CHOAVL"]["licence"] == "CC-BY-4.0"
+    with engine().connect() as conn:
+        assert conn.execute(text(f"select distinct licence from snapshot_value where product_id = ({pid})")
+                            ).scalars().all() == ["CC-BY-4.0"]
+    # And a licence already retagged counts as no change: the same run again stores nothing.
+    assert ingest.run("ciqual", "r3", ciqual.records(xlsx, at, native), code="2") == (3, 0)
+
+
 def test_tfda_is_served_in_chinese_with_its_licence_and_attribution_and_outranks_the_crowd():
     from pathlib import Path
 

@@ -22,7 +22,7 @@ FETCHER = "ciqual"
 CODE = "2"  # the fetcher's code version: bump it when the records a file yields can change (#63)
 LICENCE = "CC-BY-4.0"
 ATTRIBUTION = ("Anses. Ciqual French food composition table "
-               "(https://doi.org/10.5281/zenodo.17550133). CC BY 4.0.")
+               "(https://doi.org/10.5281/zenodo.17550132). CC BY 4.0.")
 RELEASE = re.compile(r"^Table Ciqual \d{4}_ENG_(\d{4})_(\d{2})_(\d{2})\.xlsx$")
 
 # CIQUAL column (with "/" read as a space) → INFOODS tagname, as the table's own "INFOODS codes" sheet

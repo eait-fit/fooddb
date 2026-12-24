@@ -37,7 +37,7 @@ computed from ingredient records, never typed in. See [Recipes](#recipes) below.
 1. **Open composition tables**, loaded when each publisher releases: USDA FDC (CC0), CIQUAL, BLS,
    Fineli, Frida, Matvaretabellen (NLOD 2.0), CoFID (OGL), Korea MFDS, Japan MEXT, Taiwan TFDA, and
    others. Built ([#15](https://github.com/eait-fit/fooddb/issues/15)): USDA FDC Foundation, SR
-   Legacy and Branded Foods, BLS (Germany, CC BY 4.0, [#75](https://github.com/eait-fit/fooddb/issues/75)), CIQUAL (Etalab 2.0), CoFID (OGL v3.0, [#36](https://github.com/eait-fit/fooddb/issues/36)), Fineli (CC BY 4.0), Frida (CC BY 4.0, [#35](https://github.com/eait-fit/fooddb/issues/35)),
+   Legacy and Branded Foods, BLS (Germany, CC BY 4.0, [#75](https://github.com/eait-fit/fooddb/issues/75)), CIQUAL (CC BY 4.0), CoFID (OGL v3.0, [#36](https://github.com/eait-fit/fooddb/issues/36)), Fineli (CC BY 4.0), Frida (CC BY 4.0, [#35](https://github.com/eait-fit/fooddb/issues/35)),
    Matvaretabellen (NLOD 2.0), Japan MEXT (free use with a citation,
    [#38](https://github.com/eait-fit/fooddb/issues/38); total sugars and saturated fat from its
    separate tables, [#57](https://github.com/eait-fit/fooddb/issues/57)) and Taiwan TFDA (OGDL 1.0,
@@ -180,7 +180,7 @@ Australian and similar labels, and from CIQUAL, Fineli and Matvaretabellen. Frid
 | Source | Licence | Obligation |
 |---|---|---|
 | USDA FDC | CC0 | none |
-| CIQUAL (France) | Licence Ouverte / Etalab 2.0 | attribution, built |
+| CIQUAL (France) | CC BY 4.0 | attribution, built |
 | CoFID (UK) | OGL v3.0 | attribution, built |
 | Fineli (Finland) | CC BY 4.0 | attribution, built |
 | Matvaretabellen (Norway) | NLOD 2.0 | attribution, built |

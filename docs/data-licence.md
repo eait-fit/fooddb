@@ -29,7 +29,7 @@ you use the data, or link to it. The texts are:
 | Source | Attribution |
 |---|---|
 | `bls` | Max Rubner-Institut (2025): Bundeslebensmittelschlüssel (BLS), Version 4.0 — Deutsche Nährstoffdatenbank. |
-| `ciqual` | Anses. Ciqual French food composition table (https://doi.org/10.5281/zenodo.17550133). CC BY 4.0. |
+| `ciqual` | Anses. Ciqual French food composition table (https://doi.org/10.5281/zenodo.17550132). CC BY 4.0. |
 | `fineli` | Finnish Institute for Health and Welfare (THL), Fineli (https://fineli.fi). CC BY 4.0. |
 | `cofid` | McCance and Widdowson's The Composition of Foods Integrated Dataset 2021, Public Health England (https://www.gov.uk/government/publications/composition-of-foods-integrated-dataset-cofid). Contains public sector information licensed under the Open Government Licence v3.0. |
 | `frida` | Frida Food Data (https://frida.fooddata.dk), National Food Institute, Technical University of Denmark. CC BY 4.0. |
