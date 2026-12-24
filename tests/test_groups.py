@@ -289,6 +289,30 @@ def test_sync_end_to_end(tmp_path, monkeypatch):
     assert group_rows("select * from product_group where status='accepted'") == []
 
 
+def test_search_folds_a_group_to_one_entry_but_barcode_stays_exact():
+    from fooddb import groups, ingest, search
+
+    vals = {"ENERC_KCAL": 200.0, "PROCNT": 5.0, "FAT": 10.0, "CHOCDF": 20.0, "NA": 500.0}
+    ingest.run("t", "r1", [
+        rec(id="off:g1", name="Hummus classic", brand="ACME", gtin14="00012345678905", values=vals),
+        rec(id="off:g2", name="ACME Hummus Classic", brand="acme", values=vals),
+        rec(id="off:g3", name="Hummus natural", brand="acme", values=vals),
+    ])
+    with engine().connect() as conn:
+        pids = dict(conn.execute(text("select id, product_id from food")).all())
+    before = search.by_name("hummus")
+    assert len(before) == 3
+    groups.create([pids["off:g1"], pids["off:g2"]], "rules", by="t")
+    after = search.by_name("hummus")
+    assert len(after) == 2
+    folded = next(i for i in after if set(i["records"]) & {"off:g1", "off:g2"})
+    other = next(i for i in after if i is not folded)
+    assert other["records"] == ["off:g3"]
+    # the member's own barcode still lands on its own product
+    found = search.by_barcode("00012345678905")
+    assert len(found) == 1 and found[0]["records"] == ["off:g1"]
+
+
 def test_the_nightly_schedule_rechecks_groups(monkeypatch):
     """#202: the worker keeps groups right when nutrients change between matches — but only
     after the switch: off by default, a deploy alone writes nothing."""
@@ -791,3 +815,119 @@ def test_create_locks_resolved_survivors_with_the_named_members():
     other.close()
     [g] = group_rows("select members from product_group")
     assert g["members"] == [pa, pc]
+
+
+def test_search_ties_keep_id_order_without_groups():
+    """o-rv205 #205: the fold must not move ties — with nothing grouped, ascending product id."""
+    from fooddb import ingest, search
+
+    ingest.run("t", "r1", [rec(id=f"off:t{i:02}", name="Hummus tie", brand=f"B{i}")
+                           for i in range(12)])
+    for limit in (5, 20):
+        got = [e["records"][0] for e in search.by_name("hummus tie", limit=limit)]
+        assert got == sorted(got)
+        assert len(got) == min(limit, 12)
+
+
+def test_search_group_entry_does_not_depend_on_limit():
+    """Tied members fold to the lowest product id, the same at every page size."""
+    from fooddb import groups, ingest, search
+
+    ingest.run("t", "r1", [rec(id=f"off:g{i:02}", name="Hummus entry", brand="ACME")
+                           for i in range(4)]
+                        + [rec(id="off:u0", name="Hummus entry", brand="BETA")])
+    with engine().connect() as conn:
+        pids = dict(conn.execute(text("select id, product_id from food")).all())
+    groups.create([pids[f"off:g{i:02}"] for i in range(4)], "rules", by="t")
+    for limit in (1, 5, 20):
+        first = search.by_name("hummus entry", limit=limit)[0]
+        assert first["records"] == ["off:g00"]
+
+
+def test_search_page_stays_full_with_a_group_bigger_than_the_cut():
+    """o-rv205 #205: a group larger than the candidate cut must not short the page — the
+    fold retries on a deeper cut until the page fills."""
+    from fooddb import groups, ingest, search
+
+    members = 130  # > 2 * limit * CANDIDATES at limit=3: two deepenings still do not hold it
+    ingest.run("t", "r1", [rec(id=f"off:k{i:03}", name="Tomato ketchup", brand="HEINZ")
+                           for i in range(members)]
+                        + [rec(id=f"off:u{i}", name=f"Tomato ketchup {i}", brand="BETA")
+                           for i in range(6)])
+    with engine().connect() as conn:
+        pids = dict(conn.execute(text("select id, product_id from food")).all())
+    groups.create([pids[f"off:k{i:03}"] for i in range(members)], "rules", by="t")
+    for limit in (3, 5):
+        entries = search.by_name("tomato ketchup", limit=limit)
+        assert len(entries) == limit
+        assert entries[0]["records"] == ["off:k000"]
+
+
+def test_search_fold_in_the_stems_fallback():
+    """_by_stems folds too: a compound query reaching two grouped members returns one entry."""
+    from fooddb import groups, ingest, search, stems
+
+    stems.reset()  # the compound vocabulary reads live data
+    ingest.run("t", "r1", [rec(id="mat:1", source="matvaretabellen", name="Salmon",
+                               names={"nb": "Laks, filet, rå"}),
+                           rec(id="mat:2", source="matvaretabellen", name="Salmon",
+                               names={"nb": "Laks, filet"}),
+                           rec(id="mat:3", source="matvaretabellen", name="Carrot",
+                               names={"nb": "Gulrot, kokt"})])
+    with engine().connect() as conn:
+        pids = dict(conn.execute(text("select id, product_id from food")).all())
+    groups.create([pids["mat:1"], pids["mat:2"]], "rules", by="t")
+    entries = search.by_name("laksefilet", country="no")
+    assert len(entries) == 1
+    assert entries[0]["records"] in (["mat:1"], ["mat:2"])
+
+
+def test_country_picks_the_group_entry():
+    """Inside a tied group, the member ranked better for the country names the entry."""
+    from fooddb import groups, ingest, search
+
+    ingest.run("t", "r1", [rec(id="fdc:k1", name="Tomato ketchup"),
+                           rec(id="bls:k1", source="bls", licence="CC-BY-4.0",
+                               name="Tomato ketchup")])
+    with engine().connect() as conn:
+        pids = dict(conn.execute(text("select id, product_id from food")).all())
+    groups.create([pids["fdc:k1"], pids["bls:k1"]], "rules", by="t")
+    tied = min(pids, key=pids.get)  # no country: the lower product id names the group
+    assert search.by_name("tomato ketchup")[0]["records"] == [tied]
+    assert search.by_name("tomato ketchup", country="de")[0]["records"] == ["bls:k1"]
+
+
+def test_search_group_entry_is_stable_when_ties_exceed_the_cut():
+    """o-rv205 r2: the cut breaks ties on product_id like _folded does — record ids run
+    opposite to product ids here (z-products were ingested first), and the group's entry
+    still does not move with `limit`."""
+    from fooddb import groups, ingest, search
+
+    ingest.run("t", "r1", [rec(id=f"off:z{i:02}", name="Tie group") for i in range(38)])
+    ingest.run("t", "r2", [rec(id=f"off:a{i:02}", name="Tie group") for i in range(38)])
+    with engine().connect() as conn:
+        pids = dict(conn.execute(text("select id, product_id from food")).all())
+    groups.create([pids[f"off:z{i:02}"] for i in range(38)], "rules", by="t")
+    first = {lim: search.by_name("tie group", limit=lim)[0]["records"] for lim in (1, 5, 20)}
+    assert first == {1: ["off:z00"], 5: ["off:z00"], 20: ["off:z00"]}
+
+
+def test_search_a_short_page_runs_one_query_without_a_full_cut():
+    """o-rv205 r2: with no branch filling the cut there is nothing deeper to find —
+    a short page is ONE search, not a retry."""
+    from sqlalchemy import event
+
+    from fooddb import ingest, search
+
+    ingest.run("t", "r1", [rec(id="off:s1", name="Rare hummus"),
+                           rec(id="off:s2", name="Rare hummus, alt")])
+    stmts = []
+    def count(conn, cursor, stmt, params, ctx, many):
+        if "folded" in stmt:
+            stmts.append(stmt)
+    event.listen(engine(), "before_cursor_execute", count)
+    try:
+        assert len(search.by_name("rare hummus", limit=20)) == 2
+    finally:
+        event.remove(engine(), "before_cursor_execute", count)
+    assert len(stmts) == 1
