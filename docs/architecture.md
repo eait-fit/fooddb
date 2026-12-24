@@ -29,7 +29,7 @@ flowchart LR
     end
     openrouter["OpenRouter<br/>vision model"]
     fdc["USDA FoodData Central<br/>Foundation, SR Legacy and Branded bulk JSON<br/>CC0-1.0"]
-    tables["National composition tables<br/>BLS CC-BY-4.0, CIQUAL etalab-2.0, CoFID OGL-UK-3.0, Fineli CC-BY-4.0,<br/>Frida CC-BY-4.0, Matvaretabellen NLOD-2.0, MEXT mext-free-use,<br/>TFDA OGDL-Taiwan-1.0"]
+    tables["National composition tables<br/>BLS CC-BY-4.0, CIQUAL CC-BY-4.0, CoFID OGL-UK-3.0, Fineli CC-BY-4.0,<br/>Frida CC-BY-4.0, Matvaretabellen NLOD-2.0, MEXT mext-free-use,<br/>TFDA OGDL-Taiwan-1.0"]
     offd["Open Food Facts daily delta files<br/>ODbL-1.0"]
     offdump["Open Food Facts full dump<br/>about 13 GB jsonl.gz, ODbL-1.0"]
     callers -->|HTTPS| proxy -->|"HTTP, REST and /mcp"| api
@@ -75,7 +75,7 @@ The worker reads label photos through the model port: OpenRouter on a server, or
 (see [Label reads](#label-reads)).
 
 The worker fetches from nine upstream sources. Each value keeps the licence of its source:
-`CC0-1.0` for FDC (`fetchers/fdc.py:66`), `etalab-2.0` for CIQUAL (`fetchers/ciqual.py:16`),
+`CC0-1.0` for FDC (`fetchers/fdc.py:66`), `CC-BY-4.0` for CIQUAL (`fetchers/ciqual.py:22`),
 `OGL-UK-3.0` for CoFID (`fetchers/cofid.py:16`), `CC-BY-4.0` for Fineli (`fetchers/fineli.py:18`) and Frida (`fetchers/frida.py:16`), `NLOD-2.0` for
 Matvaretabellen (`fetchers/matvaretabellen.py:12`), `mext-free-use` for MEXT (`fetchers/mext.py:19`), `OGDL-Taiwan-1.0` for TFDA (`fetchers/tfda.py:18`) and
 `ODbL-1.0` for Open Food Facts (`fetchers/off.py:23`).
@@ -105,7 +105,7 @@ flowchart TB
         dvol[["volume fooddb_dumps"]]
         pvol[["volume fooddb_photos"]]
     end
-    up["fdc.nal.usda.gov, static.openfoodfacts.org<br/>ciqual.anses.fr, fineli.fi, www.matvaretabellen.no<br/>www.mext.go.jp, api.figshare.com, ndownloader.figshare.com<br/>www.gov.uk, assets.publishing.service.gov.uk<br/>data.gov.tw, data.fda.gov.tw"]
+    up["fdc.nal.usda.gov, static.openfoodfacts.org<br/>zenodo.org, fineli.fi, www.matvaretabellen.no<br/>www.mext.go.jp, api.figshare.com, ndownloader.figshare.com<br/>www.gov.uk, assets.publishing.service.gov.uk<br/>data.gov.tw, data.fda.gov.tw"]
     client -->|"HTTPS 443"| caddy
     caddy -->|"FOODDB__DEPLOY__BIND:PORT<br/>default 127.0.0.1:8000"| apic
     dbc --- vol
@@ -208,11 +208,13 @@ overrides the gate by hand.
   its label serving and its `brandedFoodCategory`. Its values are per 100 ml when its serving is in
   ml (`fetchers/fdc.py:49`). Branded Foods is off by default: `FOODDB__BACKEND__FETCH_FDC_BRANDED`
   switches it on.
-- The CIQUAL fetcher finds the newest English Excel file on the ANSES download page
-  (`fetchers/ciqual.py:67`). The file name is the ref, and its date is the observation date. It
-  reads the sheet as a stream with the standard library (`fetchers/xlsx.py:38`). A cell
-  `traces` is 0. A cell `< x` (under the limit of quantification) and a cell `-` give no value
-  (`fetchers/ciqual.py:36`). See [decisions.md](decisions.md).
+- The CIQUAL fetcher reads the Zenodo concept record (whose id redirects to the newest version's
+  record) for the newest English Excel file and the `alim_*.xml` food list of the same release,
+  which carries the French names (`fetchers/ciqual.py:102`). The file name is the ref, and its
+  date is the observation date. Each download is checked against the md5 the record states
+  (`fetchers/ciqual.py:92`). It reads the sheet as a stream with the standard library
+  (`fetchers/xlsx.py:38`). A cell `traces` is 0. A cell `< x` (under the limit of quantification)
+  and a cell `-` give no value (`fetchers/ciqual.py:44`). See [decisions.md](decisions.md).
 - The CoFID fetcher reads the gov.uk content API for the publication page. It takes the Excel file of
   the integrated dataset, not the file of old foods (`fetchers/cofid.py:73`). The asset id in the
   address of the file is the ref, and the date of the newest change on the page is the observation
@@ -273,7 +275,7 @@ overrides the gate by hand.
   product without a valid global GTIN is skipped (`fetchers/off.py:171`).
 - Nutrients use INFOODS tagnames: `ENERC_KCAL`, `ENERC_KJ`, `PROCNT`, `FAT`, `CHOCDF`, `CHOAVL`,
   `SUGAR`, `FASAT`, `FIBTG`, `NA` and `ALC` (alcohol). Each fetcher maps its source codes in one table
-  (`fetchers/off.py:34`, `fetchers/fdc.py:27`, `fetchers/ciqual.py:22`, `fetchers/cofid.py:27`,
+  (`fetchers/off.py:34`, `fetchers/fdc.py:27`, `fetchers/ciqual.py:29`, `fetchers/cofid.py:27`,
   `fetchers/fineli.py:24`, `fetchers/frida.py:26`, `fetchers/matvaretabellen.py:19`, `fetchers/mext.py:31`,
   `fetchers/tfda.py:31`).
 - Each value keeps the code of the quantity that the source states. The code converts no value

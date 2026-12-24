@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<TABLE>
+<ALIM>
+      <alim_code> 24999 </alim_code>
+      <alim_nom_fr> Dessert (aliment moyen) </alim_nom_fr>
+      <alim_nom_eng> Dessert (average) </alim_nom_eng>
+      <alim_nom_sci missing=" " />
+      <alim_grp_code> 00 </alim_grp_code>
+      <alim_ssgrp_code> 0000 </alim_ssgrp_code>
+      <alim_ssssgrp_code> 000000 </alim_ssssgrp_code>
+      <facteur_Jones> 6.25 </facteur_Jones>
+   </ALIM>
+<ALIM>
+      <alim_code> 25600 </alim_code>
+      <alim_nom_fr> Salade de céleri rémoulade, préemballée </alim_nom_fr>
+      <alim_nom_eng> Celeriac salad, with remoulade sauce, prepacked </alim_nom_eng>
+      <alim_nom_sci missing=" " />
+      <alim_grp_code> 01 </alim_grp_code>
+      <alim_ssgrp_code> 0101 </alim_ssgrp_code>
+      <alim_ssssgrp_code> 000000 </alim_ssssgrp_code>
+      <facteur_Jones> 6.25 </facteur_Jones>
+   </ALIM>
+<ALIM>
+      <alim_code> 25601 </alim_code>
+      <alim_nom_fr> Salade de thon et légumes, appertisée </alim_nom_fr>
+      <alim_nom_eng> Tuna salad, with vegetables, canned </alim_nom_eng>
+      <alim_nom_sci missing=" " />
+      <alim_grp_code> 01 </alim_grp_code>
+      <alim_ssgrp_code> 0101 </alim_ssgrp_code>
+      <alim_ssssgrp_code> 000000 </alim_ssssgrp_code>
+      <facteur_Jones> 6.25 </facteur_Jones>
+   </ALIM>
+</TABLE>

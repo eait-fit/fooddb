@@ -6,7 +6,7 @@ served field and value carries the licence of its source in its `licence` tag.
 | Data | Licence |
 |---|---|
 | Core data from USDA FoodData Central | CC0-1.0 |
-| Core data from CIQUAL (ANSES, France), tagged `etalab-2.0` | [Licence Ouverte / Open Licence 2.0 (Etalab)](https://www.etalab.gouv.fr/licence-ouverte-open-licence/) |
+| Core data from CIQUAL (ANSES, France), tagged `CC-BY-4.0` | [Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | Core data from CoFID (Public Health England, UK), tagged `OGL-UK-3.0` | [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/) |
 | Core data from Fineli (THL, Finland), tagged `CC-BY-4.0` | [Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | Core data from Matvaretabellen (Mattilsynet, Norway), tagged `NLOD-2.0` | [Norwegian Licence for Open Government Data 2.0](https://data.norge.no/nlod/en/2.0) |
@@ -29,7 +29,7 @@ you use the data, or link to it. The texts are:
 | Source | Attribution |
 |---|---|
 | `bls` | Max Rubner-Institut (2025): Bundeslebensmittelschlüssel (BLS), Version 4.0 — Deutsche Nährstoffdatenbank. |
-| `ciqual` | Anses. Ciqual French food composition table (https://ciqual.anses.fr). Licence Ouverte / Etalab 2.0. |
+| `ciqual` | Anses. Ciqual French food composition table (https://doi.org/10.5281/zenodo.17550133). CC BY 4.0. |
 | `fineli` | Finnish Institute for Health and Welfare (THL), Fineli (https://fineli.fi). CC BY 4.0. |
 | `cofid` | McCance and Widdowson's The Composition of Foods Integrated Dataset 2021, Public Health England (https://www.gov.uk/government/publications/composition-of-foods-integrated-dataset-cofid). Contains public sector information licensed under the Open Government Licence v3.0. |
 | `frida` | Frida Food Data (https://frida.fooddata.dk), National Food Institute, Technical University of Denmark. CC BY 4.0. |

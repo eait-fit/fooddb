@@ -330,7 +330,7 @@ dump comes with the ODbL attribution and share-alike obligation: see
 | `fdc` foundation, sr_legacy, survey (FNDDS) | USDA FoodData Central bulk JSON | CC0 | weekly check (USDA releases twice a year) |
 | `fdc` branded | USDA FoodData Central Branded Foods (~3 GB JSON, streamed) | CC0 | weekly check, only with `FOODDB__BACKEND__FETCH_FDC_BRANDED=true` |
 | `table` bls | BLS, German food composition table (Max Rubner-Institut), Excel in a zip from blsdb.de | CC BY 4.0, attribution | weekly check |
-| `table` ciqual | CIQUAL, French food composition table (ANSES), Excel | Etalab 2.0, attribution | weekly check |
+| `table` ciqual | CIQUAL, French food composition table (ANSES), Excel from Zenodo | CC BY 4.0, attribution | weekly check |
 | `table` fineli | Fineli, Finnish food composition database (THL), zip of CSV | CC BY 4.0, attribution | weekly check, only with `FOODDB__BACKEND__FETCH_FINELI=true` |
 | `table` cofid | CoFID, UK composition of foods integrated dataset (Public Health England), Excel | OGL v3.0, attribution | weekly check |
 | `table` frida | Frida, Danish food composition database (DTU), Excel from DTU Data | CC BY 4.0, attribution | weekly check |
