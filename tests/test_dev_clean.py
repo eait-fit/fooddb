@@ -250,6 +250,68 @@ class TestLeftoverProcesses:
             (2, "fooddb worker rooted in retired worktree /repo/gone")]
 
 
+class TestUvCachePrune:
+    """`uv cache prune` waits on the cache's `.lock` file — a held lock, not a slow
+    prune, is what ate the first run's 120 s (proven on a held lock in a temp
+    UV_CACHE_DIR: prune blocked until killed; free, it finishes at once). The plan
+    names a held lock as a KEEP, never `--force`s it, and a prune that cannot run is
+    reported but does not fail the clean."""
+
+    def test_the_lock_probe_reads_a_held_lock(self, tmp_path):
+        import fcntl
+        fd = os.open(tmp_path / ".lock", os.O_CREAT | os.O_RDWR)
+        try:
+            assert dev_clean.uv_cache_lock_blocker(tmp_path) is None  # free
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            why = dev_clean.uv_cache_lock_blocker(tmp_path)
+            assert why is not None and "uv process" in why
+        finally:
+            os.close(fd)
+        assert dev_clean.uv_cache_lock_blocker(tmp_path) is None  # released
+
+    def test_a_missing_lock_file_is_free(self, tmp_path):
+        assert dev_clean.uv_cache_lock_blocker(tmp_path) is None
+
+    def test_a_held_lock_is_a_keep_line_a_free_one_a_run(self, tmp_path, monkeypatch):
+        import fcntl
+        monkeypatch.setattr(dev_clean.shutil, "which", lambda x: "/usr/bin/uv")
+        monkeypatch.setattr(dev_clean, "sh", lambda *a, **kw: f"{tmp_path}\n")
+        monkeypatch.setattr(dev_clean, "du_kb", lambda p: None)
+        a = dev_clean.uv_prune_action(tmp_path.parent)
+        assert a.line.startswith("RUN") and a.advisory and a.steps
+        fd = os.open(tmp_path / ".lock", os.O_CREAT | os.O_RDWR)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            a = dev_clean.uv_prune_action(tmp_path.parent)
+            assert a.line.startswith("KEEP") and "uv process" in a.line
+            assert not a.steps  # a KEEP has nothing to run
+        finally:
+            os.close(fd)
+
+    def test_the_timeout_message_names_the_lock(self, monkeypatch):
+        def boom(*a, **kw):
+            raise subprocess.TimeoutExpired("uv", dev_clean.UV_PRUNE_TIMEOUT)
+        monkeypatch.setattr(dev_clean.subprocess, "run", boom)
+        ok, note = dev_clean.run_step(
+            dev_clean.Step("prune uv cache", ["uv", "cache", "prune"], Path("/x")))
+        assert not ok and "lock" in note and str(dev_clean.UV_PRUNE_TIMEOUT) in note
+
+    def test_a_prune_that_cannot_run_does_not_fail_the_clean(self, capsys):
+        held = dev_clean.Action(
+            "RUN    uv cache prune", 0,
+            [dev_clean.Step("prune uv cache", ["false"], Path("/"))],
+            guard=lambda: "another uv process holds the cache lock",
+            advisory=True)
+        freed, failed = dev_clean.apply([held], True)
+        assert failed == 0 and "skipped" in capsys.readouterr().out
+        errored = dev_clean.Action(
+            "RUN    uv cache prune", 0,
+            [dev_clean.Step("prune uv cache", ["false"], Path("/"))],
+            advisory=True)
+        freed, failed = dev_clean.apply([errored], True)
+        assert failed == 0 and "✗" in capsys.readouterr().out
+
+
 def make_repo(root: Path) -> Path:
     """A real repository: main, a merged-and-clean worktree, a git-listed tree whose
     directory is gone, a dirty one and an unmerged one, and a `dumps/` in main holding

@@ -70,7 +70,12 @@ PG_CONTAINER = os.environ.get("FOODDB_CLEAN_PG_CONTAINER", "fooddb-db")
 # Test seam: with this set, every external resource (the shared Postgres, docker, the
 # machine-wide uv cache) answers SKIP — the filesystem plan still runs for real.
 NO_MACHINE = bool(os.environ.get("FOODDB_CLEAN_NO_MACHINE"))
-UV_PRUNE_TIMEOUT = 120
+# `uv cache prune` blocks on the cache's `.lock` file while another uv process runs —
+# that wait, not a slow prune, is what ate the first real run's 120 s. A held lock is
+# probed out before the step is ever listed (`--force` is never the answer: the lock
+# means another uv is using the cache). The limit that remains is for a genuinely
+# long prune of a big cache.
+UV_PRUNE_TIMEOUT = 600
 # ps and lsof print paths and commands; under an ASCII locale (ssh, a timer) they mangle
 # non-ASCII bytes, and a process rooted in such a path goes unseen. `UTF-8` is the name
 # macOS knows for what glibc calls C.UTF-8.
@@ -544,6 +549,48 @@ def db_still_orphan(name: str) -> str | None:
     return None
 
 
+def uv_cache_lock_blocker(udir: Path) -> str | None:
+    """Why `uv cache prune` cannot run: another uv process holds the cache's `.lock`
+    file (probed by taking it non-blocking — a lock we get is released by the close).
+    None means free to prune; a missing `.lock` file is free — uv creates it when it
+    takes the lock. A probe that cannot answer fails closed."""
+    import fcntl  # POSIX-only like the rest of this file (lsof, ps, docker)
+    try:
+        fd = os.open(udir / ".lock", os.O_RDWR)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return "the uv cache lock file could not be opened — keeping the cache"
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return "another uv process holds the cache lock — keeping the cache"
+    except OSError:
+        return "the uv cache lock could not be probed — keeping the cache"
+    finally:
+        os.close(fd)
+    return None
+
+
+def uv_prune_action(main: Path) -> Action:
+    """The uv cache sweep is opportunistic maintenance: a held lock is a KEEP, and a
+    prune that still cannot run is reported but never fails the clean — it removed
+    nothing the plan listed."""
+    if not shutil.which("uv"):
+        return Action("SKIP   uv cache  uv is not on PATH")
+    udir_lines = (sh(["uv", "cache", "dir"], cwd=main) or "").splitlines()
+    udir = udir_lines[0].strip() if udir_lines else ""
+    blocker = uv_cache_lock_blocker(Path(udir)) if udir else None
+    if blocker:
+        return Action(f"KEEP   uv cache prune  {blocker}")
+    ukb = du_kb(Path(udir)) if udir else None
+    return Action(
+        f"RUN    uv cache prune  unused entries in {udir}  [{size(ukb)}]", 0,
+        [Step("prune uv cache", ["uv", "cache", "prune"], main)],
+        advisory=True,
+        guard=(lambda: uv_cache_lock_blocker(Path(udir)) if udir else None))
+
+
 # ── The plan ─────────────────────────────────────────────────────────────────
 
 @dataclass
@@ -554,6 +601,8 @@ class Action:
     name: str = ""                # what its applied steps are reported as: `✓ <name>: <label>`
     guard: object = None          # () -> str | None: rechecked just before its steps run —
                                   # a non-None answer skips them, the world moved
+    advisory: bool = False        # maintenance, not a removal the plan listed: a skip or
+                                  # a failed step is reported but does not fail the run
 
 
 def plan_worktrees() -> tuple[list[Action], dict[str, bool], dict]:
@@ -776,15 +825,8 @@ def plan_rest(survivors: list[tuple[Path, str]], gone: list[tuple[Path, str]], f
                                          guard=lambda t=tree, g=d: dumps_guard(t, g)))
     if NO_MACHINE:
         cache_acts.append(Action("SKIP   uv cache and docker prune  external resources off"))
-    elif shutil.which("uv"):
-        udir_lines = (sh(["uv", "cache", "dir"], cwd=main) or "").splitlines()
-        udir = udir_lines[0].strip() if udir_lines else ""
-        ukb = du_kb(Path(udir)) if udir else None
-        cache_acts.append(Action(
-            f"RUN    uv cache prune  unused entries in {udir}  [{size(ukb)}]", 0,
-            [Step("prune uv cache", ["uv", "cache", "prune"], main)]))
     else:
-        cache_acts.append(Action("SKIP   uv cache  uv is not on PATH"))
+        cache_acts.append(uv_prune_action(main))
     if docker_up():
         cache_acts.append(Action(
             f"RUN    docker image prune  dangling images of project {COMPOSE_PROJECT}", 0,
@@ -807,7 +849,9 @@ def run_step(s: Step) -> tuple[bool, str]:
     try:
         r = subprocess.run(s.cmd, cwd=s.cwd, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
-        return False, f"timed out after {timeout}s"
+        why = (" — the uv cache lock was taken or the prune was still running"
+               if s.cmd[0] == "uv" else "")
+        return False, f"timed out after {timeout}s{why}"
     tail = (r.stderr.strip() or r.stdout.strip()).splitlines()
     return r.returncode == 0, "" if r.returncode == 0 else (tail[-1] if tail else "failed")
 
@@ -824,7 +868,8 @@ def apply(actions: list[Action], yes: bool) -> tuple[int, int]:
             continue
         if a.guard and (why := a.guard()):
             print(f"    — {a.name or a.line}: skipped — {why} (the plan's verdict no longer holds)")
-            failed += 1
+            if not a.advisory:
+                failed += 1
             continue
         ok_all = True
         for s in a.steps:
@@ -834,7 +879,8 @@ def apply(actions: list[Action], yes: bool) -> tuple[int, int]:
                 line += f" — {note}"
             print(line)
             if not ok:
-                failed += 1
+                if not a.advisory:
+                    failed += 1
                 ok_all = False
                 break
         if ok_all and a.kb:
