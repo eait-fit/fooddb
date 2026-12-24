@@ -32,3 +32,9 @@ Task: one PR per class; class 2 first. PR open → `agent-fleet tell agent:kir/e
 - GIN build measured: food 48.9K → 0.83 s / 1.9 MB; food_name 84.6K → 1.45 s / 2.0 MB (prod extrapolation noted in PR body).
 - Bench results renamed to dated names (2026-10-18-dv161-{before,after}.json).
 - ./dev test on merged tree: 387 passed. PR body updated via REST PATCH.
+
+## fooddb#202 — product groups (stack #203–#206)
+- #203 (model) MERGED into main at 61674d8e after 3 review rounds by o-rv203.
+- Round-4 notes (GO 01MAJD3ME8PDV8APXKNCASQ7SS): sync catch widened on dv-202-2 (b9d93c2);
+  admin _decide catch widened on dv-202-4 (ccdce76). Suite: 437/437 at tip.
+- Heads: -2 b9d93c2, -3 87911da, -4 ccdce76. READY for #204 sent to coordinator.

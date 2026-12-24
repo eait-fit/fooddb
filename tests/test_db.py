@@ -1227,6 +1227,7 @@ def test_first_boot_serves_off_values_without_a_manual_snapshot(monkeypatch):
 
     q = OneOffQueue()
     monkeypatch.setattr(jobs, "queue", lambda: q)
+    monkeypatch.setenv("FOODDB__BACKEND__GROUPS", "true")  # group_products follows match only while the switch is on
     monkeypatch.setattr(fdc, "fetch", lambda dataset, force=False: ingest.run(
         f"fdc-{dataset}", "r1", [rec(id=f"fdc:{dataset}")]))
     for name, table in jobs.TABLES.items():
@@ -1246,14 +1247,14 @@ def test_first_boot_serves_off_values_without_a_manual_snapshot(monkeypatch):
     jobs.schedule()
     # FDC Branded and Fineli are off by default; BLS, CIQUAL, CoFID, Frida, Matvaretabellen, MEXT and TFDA fill a fresh install.
     assert q.drain() == ["fetch_fdc", "fetch_fdc", "fetch_fdc", "fetch_table", "fetch_table", "fetch_table", "fetch_table",
-                         "fetch_table", "fetch_table", "fetch_table", "match_products", "load_mt_names", "build_snapshot"]
+                         "fetch_table", "fetch_table", "fetch_table", "match_products", "group_products", "load_mt_names", "build_snapshot"]
     jobs.fetch_off_deltas()  # the periodic delta: pq runs it after every one-off task
-    assert q.drain() == ["match_products", "build_snapshot"]
+    assert q.drain() == ["match_products", "group_products", "build_snapshot"]
     kcal = product("off:04006381333931", "off")["per_100"]["ENERC_KCAL"]
     assert (kcal["value"], kcal["source"]) == (539, "off")
 
     jobs.fetch_off_deltas()  # later deltas wait for the nightly snapshot
-    assert q.drain() == ["match_products"]
+    assert q.drain() == ["match_products", "group_products"]
     assert product("off:04006381333931", "off")["per_100"]["ENERC_KCAL"]["value"] == 539
 
 

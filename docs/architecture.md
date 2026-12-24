@@ -1044,7 +1044,7 @@ erDiagram
     product_group {
         bigint id PK
         text method "rules, llm or admin"
-        text status "accepted, pending, refused or undone"
+        text status "accepted, pending, refused, undone or reverted"
         bigint_array members "the product ids the group was made with"
         timestamptz created_at
         text decided_by
@@ -1207,7 +1207,7 @@ erDiagram
     }
 ```
 
-Twenty-eight Alembic migrations make this schema:
+Thirty Alembic migrations make this schema:
 
 - `0001` enables `pg_trgm` and creates `food`, `observation` and `fetch_run`
   (`alembic/versions/0001_initial_schema.py:16`). Its `food_value` view was the first resolver.
@@ -1256,8 +1256,9 @@ Twenty-eight Alembic migrations make this schema:
 - `0029` adds covering partial indexes on the pending `observation` rows for the pending list's
   dropdown lookups and default sort (`alembic/versions/0029_pending_lookup_indexes.py`). Built
   `concurrently`; each create first drops `if exists`, so a rerun after a cancelled build recovers.
-  There is no `0028` on this branch: #204's `0028_group_reverted` owns that number, and whichever
-  migration lands second repoints its `down_revision`.
+- `0030` adds the `reverted` group status — the job's own undo, which decides nothing, unlike a
+  human's `undone` — and a partial index on decided member sets
+  (`alembic/versions/0030_group_reverted.py`).
 
 `observation` has no unique key. The comparison in `_observations` makes a re-run idempotent.
 The index `observation_latest_idx` serves the "newest per record and nutrient" queries.

@@ -62,7 +62,7 @@ product_group = Table(
     Column("decided_at", DateTime(timezone=True)),
     Column("note", Text),
     CheckConstraint("method in ('rules','llm','admin')", name="product_group_method"),
-    CheckConstraint("status in ('accepted','pending','refused','undone')", name="product_group_status"),
+    CheckConstraint("status in ('accepted','pending','refused','undone','reverted')", name="product_group_status"),
 )
 
 food = Table(
