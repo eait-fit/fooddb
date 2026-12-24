@@ -113,3 +113,10 @@ FR xlsx DOI 10.57745/RPWYZD, ENG twin exists, datafile ids known, ~3,341 foods.
   group-of-130 give-up). New _rows seam; core-index test spies on it now.
 - Group test bumped to 130 (>2x cut); inverted record/product-id tie test + stmt-count test.
 - test_groups 52/52, test_db 113/113. Heads: -3 400075d, -4 b7b6cc6. READY → coordinator.
+
+## 03:20Z — #206 READY (last of the #202 stack)
+- main merged clean (base already main). Screenshots taken on demo rows:
+  shots/product-group-list-390.png + -1440.png (local files, paths in PR body).
+- admin.css: filter sidebar stacks under the list below md (stock sqladmin pinned it
+  at 300px nowrap — crushed the table at 390).
+- test_admin+test_groups 71/71 at 2838f7c. READY → coordinator. Job stays OFF.
