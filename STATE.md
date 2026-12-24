@@ -96,3 +96,12 @@ FR xlsx DOI 10.57745/RPWYZD, ENG twin exists, datafile ids known, ~3,341 foods.
 - main merged into -3 (test_groups conflict: kept the search-fold test). 0030 docstring
   fixed (o-rv204 minor); transitive-drop edge filed as #212.
 - 63/63 groups+admin+migrations. Heads: -3 77aee79, -4 5e08fbc. READY → coordinator.
+
+## 01:00Z — #205 o-rv205 round 1 (4 findings) done
+- Ascending id tie-breaks: food.id in both best() cuts, product_id in _folded's distinct_on
+  (stable rep) and in the final order_by (ungrouped ties keep ascending order).
+- Deep-cut retry: page() closure in by_name and _by_stems doubles the cut while a folded
+  page returns < limit and the folded count is still growing (group > cut starved it).
+- 5 new tests: tie order, limit-stable entry, group > cut page, stems fallback fold,
+  country pick. architecture.md fold note + PR body Gates line corrected.
+- test_groups 50/50, test_db 113/113. Heads: -3 aa5a3c6, -4 35e7547. READY → coordinator.
