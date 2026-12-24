@@ -288,7 +288,22 @@ def run(threshold: float = THRESHOLD) -> int:
             text("select id, product_id from food where id = any(:ids)"), {"ids": list(ids)}).all())
     merged = 0
     with engine().begin() as conn:
-        for survivor, others in merges(product_of, pairs, cannot).items():
+        plan = merges(product_of, pairs, cannot)
+        # Lock every product this run can touch — merge products and all members of the live
+        # groups they carry — in one id-ordered statement BEFORE the first write: a merge can
+        # make a group span a cannot_link pair, and undoing it updates every member. This is
+        # ungroup's order, so the run cannot deadlock it (o-rv204 r2#4).
+        involved = set(plan) | {pid for others in plan.values() for pid, _ in others}
+        gids = [g for g in conn.execute(text("select distinct group_id from product "
+                                             "where id = any(cast(:m as bigint[]))"),
+                                        {"m": sorted(involved)}).scalars() if g is not None]
+        if gids:
+            involved |= set(conn.execute(text("select id from product "
+                                              "where group_id = any(cast(:g as bigint[]))"),
+                                         {"g": gids}).scalars())
+        conn.execute(text("select id from product where id = any(cast(:m as bigint[])) "
+                          "order by id for update"), {"m": sorted(involved)})
+        for survivor, others in plan.items():
             for pid, prob in others:
                 moved = conn.execute(text("update food set product_id = :s where product_id = :o returning id"),
                                      {"s": survivor, "o": pid}).scalars().all()
@@ -296,6 +311,25 @@ def run(threshold: float = THRESHOLD) -> int:
                 conn.execute(merge_log.insert().values(kind="merge", from_product=pid, into_product=survivor,
                                                        food_ids=sorted(moved), probability=prob, threshold=threshold))
                 merged += 1
+        if merged:
+            # A merge can carry a cannot_link record into a product that sits in a live group:
+            # the group then spans a pair a reviewer separated, so it is undone (#203).
+            from fooddb import groups
+
+            bad = conn.execute(text("""
+                select distinct g.id, g.members
+                from product_group g
+                join product pa on pa.group_id = g.id
+                join product pb on pb.group_id = g.id and pb.id <> pa.id
+                join food fa on fa.product_id = pa.id
+                join food fb on fb.product_id = pb.id
+                join cannot_link cl on (cl.food_a = fa.id and cl.food_b = fb.id)
+                                    or (cl.food_a = fb.id and cl.food_b = fa.id)
+                where g.status = 'accepted'
+            """)).all()
+            for row in sorted(bad, key=lambda r: r.id):
+                groups._undo(conn, row.id, sorted(row.members), "match",
+                             "a merge brought a cannot_link pair inside", human=False)
     return merged
 
 

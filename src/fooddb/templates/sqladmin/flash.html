@@ -26,7 +26,7 @@
 <script>
   document.addEventListener('DOMContentLoaded', function () {
     document.querySelectorAll('.toast').forEach(function (toastEl) {
-      new window.tabler.bootstrap.Toast(toastEl, { "delay": toastEl.hasAttribute('data-undo') ? 12000 : 3000 }).show()
+      new window.tabler.bootstrap.Toast(toastEl, { "delay": (toastEl.hasAttribute('data-undo') || toastEl.classList.contains('text-bg-warning')) ? 12000 : 3000 }).show()
     })
   })
 </script>

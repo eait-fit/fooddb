@@ -269,6 +269,7 @@ All the settings are in `deploy/.env`:
 | `FOODDB__DEPLOY__BIND` | `127.0.0.1` | The host address where Compose publishes the API port. |
 | `FOODDB__DEPLOY__PORT` | `8000` | The host port of the API. |
 | `FOODDB__BACKEND__MATCH_THRESHOLD` | `0.95` | The Splink match probability that merges two products. |
+| `FOODDB__BACKEND__GROUPS` | `false` | `true`: the post-match pass and the nightly 02:00 run write product groups (#202). `false`: a deploy writes nothing — `fooddb run groups --dry` still counts. |
 | `FOODDB__BACKEND__SECRET_KEY` | none | Keys the API key hashes and signs the `/admin` login cookie. Without it, no API key works and the API does not serve `/admin`. A new secret retires every key. |
 | `FOODDB__BACKEND__REQUIRE_KEY_FOR_READS` | `false` | `true`: reads need an API key too. See [API keys](#api-keys). |
 | `FOODDB__BACKEND__RATE_LIMIT_PER_MINUTE` | `60` | Requests per minute per key, and per client IP for reads without a key. |

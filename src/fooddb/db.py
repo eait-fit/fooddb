@@ -40,8 +40,29 @@ product = Table(
     metadata,
     Column("id", BigInteger, primary_key=True),
     Column("merged_into", BigInteger, ForeignKey("product.id")),
+    Column("group_id", BigInteger, ForeignKey("product_group.id")),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Index("product_merged_into_idx", "merged_into"),
+    Index("product_group_id_idx", "group_id"),
+)
+
+# Records of different barcodes that are the same product. Members stay products of their own —
+# their barcode and label values do not move; `group_id` only folds them in search. `members`
+# records the set the group was made with, so pending and refused groups (no `group_id` written)
+# and the undo still know who they covered.
+product_group = Table(
+    "product_group",
+    metadata,
+    Column("id", BigInteger, primary_key=True),
+    Column("method", Text, nullable=False),  # "rules" | "llm" | "admin"
+    Column("status", Text, nullable=False, server_default="accepted"),
+    Column("members", ARRAY(BigInteger), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("decided_by", Text),
+    Column("decided_at", DateTime(timezone=True)),
+    Column("note", Text),
+    CheckConstraint("method in ('rules','llm','admin')", name="product_group_method"),
+    CheckConstraint("status in ('accepted','pending','refused','undone','reverted')", name="product_group_status"),
 )
 
 food = Table(
@@ -111,6 +132,12 @@ observation = Table(
     Column("review_note", Text),
     Column("evidence", Text),  # sha256 of the label photo the value was read from; null: the source record
     Index("observation_pending_idx", "food_id", postgresql_where=text("status = 'pending'")),
+    # The pending list's filter dropdowns and default sort each read one of these covering indexes:
+    # a distinct value list or a top page scans the pending index entries only, never the heap (#207).
+    Index("observation_pending_source_idx", "source", postgresql_where=text("status = 'pending'")),
+    Index("observation_pending_nutrient_idx", "nutrient", postgresql_where=text("status = 'pending'")),
+    Index("observation_pending_basis_idx", "basis", postgresql_where=text("status = 'pending'")),
+    Index("observation_pending_observed_at_idx", "observed_at", postgresql_where=text("status = 'pending'")),
 )
 
 fetch_run = Table(
@@ -135,7 +162,7 @@ merge_log = Table(
     metadata,
     Column("id", BigInteger, primary_key=True),
     Column("at", DateTime(timezone=True), nullable=False, server_default=func.now()),
-    Column("kind", Text, nullable=False),  # "merge" | "split"
+    Column("kind", Text, nullable=False),  # "merge" | "split" | "group" | "ungroup"
     Column("from_product", BigInteger, ForeignKey("product.id"), nullable=False),
     Column("into_product", BigInteger, ForeignKey("product.id"), nullable=False),
     Column("food_ids", ARRAY(Text), nullable=False),  # the records that moved
@@ -143,7 +170,7 @@ merge_log = Table(
     Column("threshold", Float),
     Column("by", Text),
     Column("note", Text),
-    CheckConstraint("kind in ('merge', 'split')", name="merge_log_kind"),
+    CheckConstraint("kind in ('merge', 'split', 'group', 'ungroup')", name="merge_log_kind"),
     Index("merge_log_food_ids_idx", "food_ids", postgresql_using="gin"),
 )
 

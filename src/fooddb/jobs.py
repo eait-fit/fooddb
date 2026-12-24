@@ -66,9 +66,24 @@ def fetch_table(source: str, force: bool = False) -> None:
 def match_products() -> None:
     # Imported in the forked task, never in the worker parent: DuckDB and pyarrow are not
     # fork-safe on macOS, and a parent that loaded them segfaults every child it forks.
-    from fooddb import match
+    from fooddb import groups, match
 
     logger.info(f"match: {match.run()} products merged")
+    # Grouping runs on the post-merge product ids: a task of its own, queued only after the
+    # merges committed, so a grouping failure never makes a good merge look failed. Group writes
+    # stay off until FOODDB__BACKEND__GROUPS=true (#202).
+    if groups.enabled():
+        queue().upsert(group_products, client_id="group-products")
+
+
+def group_products(dry: bool = False) -> None:
+    from fooddb import groups
+
+    # A task queued before the switch went off still honours it; a dry run counts either way.
+    if not dry and not groups.enabled():
+        logger.info("groups: FOODDB__BACKEND__GROUPS off, no write")
+        return
+    logger.info(f"groups: {groups.sync(dry=dry)}")
 
 
 def build_recipes() -> None:
@@ -153,6 +168,9 @@ def schedule() -> None:
     """Periodic fetches. Idempotent: re-registering updates the schedule."""
     q = queue()
     q.schedule(fetch_off_deltas, run_every=timedelta(hours=6))
+    from fooddb import groups
+    if groups.enabled():  # no group writes before the rule's groups were reviewed (#202)
+        q.schedule(group_products, cron="0 2 * * *", priority=Priority.BATCH)  # nightly: groups re-checked before
     q.schedule(build_snapshot, cron="30 2 * * *")  # nightly: what the API serves the next day
     q.schedule(dump_odbl, cron="0 4 1 * *", priority=Priority.BATCH)  # monthly ODbL dump of the OFF layer
     q.schedule(prune_request_log, cron=PRUNE_CRON, priority=Priority.BATCH)
@@ -181,6 +199,6 @@ def schedule() -> None:
 
 def enqueue(name: str, **kwargs) -> int:
     fn = {"off": fetch_off_deltas, "off-dump": fetch_off_dump, "fdc": fetch_fdc, "table": fetch_table,
-          "match": match_products, "snapshot": build_snapshot, "odbl-dump": dump_odbl,
-          "off-images": backfill_off_images, "recipes": build_recipes}[name]
+          "match": match_products, "groups": group_products, "snapshot": build_snapshot,
+          "odbl-dump": dump_odbl, "off-images": backfill_off_images, "recipes": build_recipes}[name]
     return queue().enqueue(fn, max_runtime_seconds=RUNTIME.get(name), **kwargs)
