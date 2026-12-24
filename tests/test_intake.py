@@ -79,7 +79,7 @@ def test_ciqual_reads_the_xlsx_into_available_carbohydrate_and_its_groups():
     observed = datetime(2025, 11, 3, tzinfo=UTC)
     dessert, celeriac, tuna = ciqual.records(FIXTURES / "ciqual.xlsx", observed)
     assert dessert.id == "ciqual:24999" and dessert.name == "Dessert (average)" and dessert.lang == "en"
-    assert dessert.licence == "etalab-2.0" and dessert.source == "ciqual" and dessert.layer == "core"
+    assert dessert.licence == "CC-BY-4.0" and dessert.source == "ciqual" and dessert.layer == "core"
     assert dessert.values == {"ENERC_KJ": 1070, "ENERC_KCAL": 255, "PROCNT": 4.41, "CHOAVL": 32.9, "FAT": 11.3,
                               "SUGAR": 21.3, "FIBTG": 1.7, "FASAT": 4.96, "NA": 130, "ALC": 0.087}
     assert dessert.categories == [] and dessert.observed_at == observed
@@ -91,27 +91,68 @@ def test_ciqual_reads_the_xlsx_into_available_carbohydrate_and_its_groups():
     assert checks.category(["ciqual:fruits, vegetables, legumes and nuts", "ciqual:vegetables"]) == "vegetables"
 
 
-def test_ciqual_reads_the_french_names_of_the_same_release(tmp_path):
+def test_ciqual_reads_the_french_names_from_the_same_release_food_list():
+    """The `alim_*.xml` food list of the same release maps alim_code to alim_nom_fr (the fixture
+    is a trim of the real 2025 file, codes matching ciqual.xlsx)."""
     from fooddb.fetchers import ciqual
 
-    # The French edition has the same layout with alim_nom_fr where the English one has alim_nom_eng.
-    french = tmp_path / "ciqual_fr.xlsx"
-    with zipfile.ZipFile(FIXTURES / "ciqual.xlsx") as src, zipfile.ZipFile(french, "w") as out:
-        for item in src.infolist():
-            out.writestr(item, src.read(item).replace(b"alim_nom_eng", b"alim_nom_fr"))
-    assert ciqual.french_names(french)["24999"] == "Dessert (average)"
+    names = ciqual.french_names(FIXTURES / "ciqual_alim.xml")
+    assert names == {"24999": "Dessert (aliment moyen)",
+                     "25600": "Salade de céleri rémoulade, préemballée",
+                     "25601": "Salade de thon et légumes, appertisée"}
     with pytest.raises(RuntimeError, match="alim_nom_fr"):
-        ciqual.french_names(FIXTURES / "ciqual.xlsx")
+        ciqual.french_names(io.BytesIO(b"<TABLE></TABLE>"))
 
 
-def test_ciqual_finds_the_newest_release_on_its_download_page():
+def test_ciqual_finds_the_newest_release_in_the_zenodo_record():
+    """ANSES publishes the English workbook on Zenodo; the record JSON is a Zenodo record
+    (recorded 2026-12-24, the real file list of record 17550133 trimmed to the fetcher's shape)."""
     from fooddb.fetchers import ciqual
 
-    page = ('<a href="https://ciqual.anses.fr/cms/sites/default/files/inline-files/Table%20Ciqual%202025_ENG_2025_11_03.xlsx">'
-            '<a href="https://ciqual.anses.fr/cms/sites/default/files/inline-files/Table%20Ciqual%202020_ENG_2020_07_07.xlsx">'
-            '<a href="https://ciqual.anses.fr/cms/sites/default/files/inline-files/Table%20Ciqual%202025_FR_2025_11_03.xlsx">')
-    url, observed = ciqual.newest(page)
-    assert url.endswith("Table%20Ciqual%202025_ENG_2025_11_03.xlsx") and observed == datetime(2025, 11, 3, tzinfo=UTC)
+    def entry(name):
+        from urllib.parse import quote
+        return {"key": name, "size": 1, "checksum": "md5:" + "0" * 32,
+                "links": {"self": f"https://zenodo.org/api/records/17550133/files/{quote(name)}/content"}}
+
+    record = {"id": 17550133, "files": [
+        entry("Table Ciqual 2025 doc ENG_2025_11_19.pdf"),
+        entry("const_2025_11_03.xml"),
+        entry("Table Ciqual 2025_ENG_2025_11_03.xls"),
+        entry("Table Ciqual 2025_ENG_2025_11_03.xlsx"),
+        entry("alim_2025_11_03.xml"),
+        entry("alim_grp_2025_11_03.xml"),
+        entry("compo_2025_11_03.xml"),
+        entry("sources_2025_11_03.xml"),
+    ]}
+    (eng_url, _), (alim_url, _), ref, observed = ciqual.newest(record)
+    assert eng_url.endswith("/Table%20Ciqual%202025_ENG_2025_11_03.xlsx/content")
+    assert alim_url.endswith("/alim_2025_11_03.xml/content")
+    assert ref == "Table Ciqual 2025_ENG_2025_11_03.xlsx" and observed == datetime(2025, 11, 3, tzinfo=UTC)
+
+    # A newer release in the same record wins, paired with the food list of its own date.
+    record["files"] += [entry("Table Ciqual 2026_ENG_2026_10_01.xlsx"), entry("alim_2026_10_01.xml")]
+    (eng_url, _), (alim_url, _), ref, observed = ciqual.newest(record)
+    assert eng_url.endswith("/Table%20Ciqual%202026_ENG_2026_10_01.xlsx/content")
+    assert alim_url.endswith("/alim_2026_10_01.xml/content")
+
+    for broken in ({}, {"files": []}, {"files": [{"key": "readme.txt"}]},
+                   {"files": [f for f in record["files"] if not f["key"].startswith("alim_2026")]},
+                   {"files": [{"key": "Table Ciqual 2025_ENG_2025_11_03.xlsx"}]}):
+        with pytest.raises(RuntimeError):
+            ciqual.newest(broken)
+
+
+def test_ciqual_checks_the_download_against_the_record_md5():
+    import hashlib
+
+    from fooddb.fetchers import ciqual
+
+    body = b"the workbook"
+    f = io.BytesIO(body)
+    assert ciqual.intact("md5:" + hashlib.md5(body).hexdigest(), f)
+    assert f.tell() == 0
+    assert not ciqual.intact("md5:" + "0" * 32, io.BytesIO(body))
+    assert not ciqual.intact("sha256:" + hashlib.sha256(body).hexdigest(), io.BytesIO(body))
 
 
 def test_fineli_reads_its_csv_package_into_available_carbohydrate_and_kcal():

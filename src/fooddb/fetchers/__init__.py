@@ -10,10 +10,11 @@ from typing import BinaryIO
 import httpx
 
 
-def download(url: str, to: BinaryIO) -> str:
+def download(url: str, to: BinaryIO, headers: dict | None = None) -> str:
     """Stream `url` into the open file `to` and rewind it. Returns the SHA-256 of the body."""
     digest = hashlib.sha256()
-    with httpx.stream("GET", url, timeout=httpx.Timeout(60, read=600), follow_redirects=True) as r:
+    with httpx.stream("GET", url, headers=headers, timeout=httpx.Timeout(60, read=600),
+                      follow_redirects=True) as r:
         r.raise_for_status()
         for chunk in r.iter_bytes():
             to.write(chunk)

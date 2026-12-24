@@ -164,7 +164,7 @@ def _write(records: list[Record]) -> tuple[int, int]:
             index_elements=[food.c.id],
             set_={c: stmt.excluded[c] for c in (
                 "gtin14", "name", "brand", "lang", "serving_text", "serving_g", "category", "flags",
-                "images", "markets", "source_updated_at")}
+                "images", "markets", "source_updated_at", "licence")}
             | {"fetched_at": datetime.now(UTC)},
             # A late or retried older file must not roll the row back to older metadata.
             where=food.c.source_updated_at <= stmt.excluded.source_updated_at,
@@ -188,22 +188,24 @@ def _write(records: list[Record]) -> tuple[int, int]:
 
 # The newest stored observation per record and field, whatever its status.
 LATEST_SQL = """
-select distinct on (food_id, nutrient) food_id, nutrient, value_per_100, basis
+select distinct on (food_id, nutrient) food_id, nutrient, value_per_100, basis, licence
 from observation where food_id = any(:ids)
 order by food_id, nutrient, observed_at desc, id desc
 """
 
 
 def _observations(r: Record, failed: dict[str, set[str]], known, stored: dict) -> list[dict]:
-    """Only what changed: new or different values, and fields the source has dropped (withdrawn,
-    stored as null). A record older than what we already have adds nothing. This diff is what makes
-    a re-run idempotent; rows at the same observed_at are ordered by id, the newest row wins.
+    """Only what changed: new or different values or a new licence tag, and fields the source has
+    dropped (withdrawn, stored as null). A record older than what we already have adds nothing. This
+    diff is what makes a re-run idempotent; rows at the same observed_at are ordered by id, the
+    newest row wins.
     ponytail: no unique key backs it, so two workers on one record could store the same row twice."""
     if known is not None and known.source_updated_at and r.observed_at < known.source_updated_at:
         return []
     changed = {k: v for k, v in r.values.items()
                if not ((last := stored.get((r.id, k))) and last.value_per_100 is not None
-                       and float(last.value_per_100) == v and last.basis == r.basis)}
+                       and float(last.value_per_100) == v and last.basis == r.basis
+                       and last.licence == r.licence)}
     dropped = {k: None for (fid, k), last in stored.items()
                if fid == r.id and last.value_per_100 is not None and k not in r.values}
     held = set().union(*failed.values())
