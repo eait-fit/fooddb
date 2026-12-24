@@ -73,19 +73,59 @@ class TestSlotDatabases:
             assert not dev_clean.is_slot_db(other), other
 
     def test_db_verdict_keeps_hand_made_rows(self):
-        ok, why = dev_clean.db_verdict("fooddb_a", 1, {"merge_log": 2, "cannot_link": 0, "food_name": 0})
+        db = dev_clean.Db(bytes=1, owner="fooddb", conns=0)
+        ok, why = dev_clean.db_verdict("fooddb_a", db, {"merge_log": 2, "cannot_link": 0, "food_name": 0})
         assert not ok and "hand-made rows" in why and "merge_log: 2" in why
-        ok, why = dev_clean.db_verdict("fooddb_a", 1, None)
+        ok, why = dev_clean.db_verdict("fooddb_a", db, None)
         assert not ok and "could not be read" in why
-        ok, why = dev_clean.db_verdict("fooddb_a", 1, {"merge_log": 0, "cannot_link": 0, "food_name": 0})
+        ok, why = dev_clean.db_verdict("fooddb_a", db, {"merge_log": 0, "cannot_link": 0, "food_name": 0})
         assert ok and "empty" in why
-        ok, why = dev_clean.db_verdict("fooddb_a__test", 1, None)
+        ok, why = dev_clean.db_verdict("fooddb_a__test", db, None)
         assert ok and "test database" in why
+
+    def test_a_test_database_without_the_prefix_is_an_orphan_under_the_same_rules(self):
+        """Hand-named test databases (`orv204_r2_s2__test` and similar) end in `__test`
+        but have no `fooddb_` slot prefix: listed, and droppable on the same verdict —
+        but one in use, owned by another role, or unanswerable is a KEEP that says why."""
+        db = dev_clean.Db(bytes=1, owner="fooddb", conns=0)
+        ok, why = dev_clean.db_verdict("orv206_a__test", db, None)
+        assert ok and "test database" in why
+        ok, why = dev_clean.db_verdict("orv206_a__test", dev_clean.Db(1, "fooddb", 2), None)
+        assert not ok and "connection" in why
+        ok, why = dev_clean.db_verdict("orv206_a__test", dev_clean.Db(1, "eait", 0), None)
+        assert not ok and "owned by eait" in why
+        ok, why = dev_clean.db_verdict("orv206_a__test", dev_clean.Db(1, None, 0), None)
+        assert not ok and "owner" in why and "could not" in why
+        ok, why = dev_clean.db_verdict("orv206_a__test", dev_clean.Db(1, "fooddb", None), None)
+        assert not ok and "connections could not" in why
 
     def test_orphans_are_slot_databases_no_worktree_names(self):
         candidates = ["fooddb", "fooddb_a", "fooddb_a__test", "fooddb_b__test", "fooddb__gate_x"]
         live = {"fooddb_a", "fooddb_a__test"}
         assert dev_clean.orphan_dbs(candidates, live) == ["fooddb_b__test"]
+
+    def test_orphans_include_test_databases_named_by_hand(self):
+        candidates = ["fooddb", "fooddb_a", "orv204_r2_s2__test", "orv206_a__test",
+                      "scratch", "postgres"]
+        live = {"fooddb_a", "orv204_r2_s2__test"}
+        assert dev_clean.orphan_dbs(candidates, live) == ["orv206_a__test"]
+        # The main pair is never an orphan, even if no worktree's env names it.
+        assert dev_clean.orphan_dbs(["fooddb", "fooddb__test"], set()) == []
+
+    def test_pg_databases_lists_test_dbs_with_owner_and_connections(self, monkeypatch):
+        seen = []
+
+        def fake_sh(args, cwd=dev_clean.ROOT, env=None):
+            seen.append(" ".join(args))
+            return "orv206_a__test|fooddb|8192|0\nfooddb_a|eait|4096|2\n"
+
+        monkeypatch.setattr(dev_clean, "sh", fake_sh)
+        dbs = dev_clean.pg_databases()
+        assert "__test" in seen[0], "the query must list databases ending in __test"
+        assert dbs["orv206_a__test"].bytes == 8192
+        assert dbs["orv206_a__test"].owner == "fooddb"
+        assert dbs["orv206_a__test"].conns == 0
+        assert dbs["fooddb_a"].owner == "eait" and dbs["fooddb_a"].conns == 2
 
 
 class TestRetireSteps:
