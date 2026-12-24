@@ -236,7 +236,7 @@ def member_rows(ids: list[int]) -> dict[int, dict]:
     from sqlalchemy import text
     with engine().connect() as conn:
         rows = conn.execute(text("""
-            select distinct on (f.product_id) f.product_id, f.name, f.brand, f.source, f.markets,
+            select distinct on (f.product_id) f.product_id, f.id as food_id, f.name, f.brand, f.source, f.markets,
                    (select o.value_per_100 from observation o
                     where o.food_id = f.id and o.nutrient = 'ENERC_KCAL' and o.status = 'accepted'
                     order by o.observed_at desc nulls last limit 1) as kcal
@@ -255,7 +255,7 @@ def members_list(row, attr, request: Request) -> Markup:
     p = _member_info(request).get(min(ids, default=None))
     label = " ".join(x for x in (p["brand"], p["name"]) if x) if p else None
     shown = label or ", ".join(map(str, ids[:3])) + (f" +{len(ids) - 3}" if len(ids) > 3 else "")
-    return Markup('<span title="{}">{}</span>').format(", ".join(map(str, ids)), shown)
+    return Markup('<span class="members" title="{}">{}</span>').format(", ".join(map(str, ids)), shown)
 
 
 def products_count(row, attr, request: Request) -> int:
@@ -269,24 +269,25 @@ def members_detail(row, attr, request: Request) -> Markup:
     for pid in row.members or []:
         p = info.get(pid)
         if p is None:
-            cells.append(Markup("<tr><td><a href='/v1/foods/{0}'>#{0}</a></td>"
-                                "<td colspan='4'>—</td></tr>").format(pid))
+            cells.append(Markup("<tr><td>#{0}</td><td colspan='4'>—</td></tr>").format(pid))
             continue
         name = " ".join(x for x in (p["brand"], p["name"]) if x) or p["source"]
         where = ", ".join(m.removeprefix("en:") for m in (p["markets"] or ())[:3]) or "—"
         kcal = f"{p['kcal']:.0f} kcal" if p["kcal"] is not None else "—"
+        record = str(request.url_for("admin:list", identity="observation")) + f"?search={quote(str(p['food_id']), safe='')}"
         cells.append(Markup(
-            "<tr><td><a href='/v1/foods/{0}'>#{0}</a></td><td>{1}</td><td>{2}</td>"
-            "<td>{3}</td><td>{4}</td></tr>"
-        ).format(pid, escape(name), escape(p["source"] or "—"), escape(where), escape(kcal)))
+            "<tr><td><a href='{0}'>#{1}</a></td><td>{2}</td><td>{3}</td>"
+            "<td>{4}</td><td>{5}</td></tr>"
+        ).format(record, pid, escape(name), escape(p["source"] or "—"), escape(where), escape(kcal)))
     return Markup("<table class='table table-sm'><thead><tr><th></th><th>name</th>"
                   "<th>source</th><th>country</th><th>kcal / 100</th></tr></thead>"
                   "<tbody>{}</tbody></table>").format(Markup("").join(cells))
 
 
 def group_buttons(row, attr, request: Request) -> Markup:
-    link = lambda name, cls, label: Markup('<a class="btn btn-sm {}" href="{}?pks={}">{}</a>').format(
-        cls, request.url_for(f"admin:action-product-group-{name}"), row.id, label)
+    here = quote(request.url.path + (f"?{request.url.query}" if request.url.query else ""), safe="")
+    link = lambda name, cls, label: Markup('<a class="btn btn-sm {}" href="{}?pks={}&next={}">{}</a>').format(
+        cls, request.url_for(f"admin:action-product-group-{name}"), row.id, here, label)
     if row.status == "accepted":
         return link("ungroup", "btn-outline-danger", "Ungroup")
     if row.status == "pending":
@@ -329,33 +330,73 @@ class ProductGroupView(ModelView, model=ProductGroup):
     async def get_object_for_details(self, request: Request):
         obj = await super().get_object_for_details(request)
         if obj is not None:
+            request.state.group_status = obj.status
             request.state.group_members = await run_in_threadpool(member_rows, obj.members or [])
         return obj
 
+    def _visible_custom_actions(self, request: Request, in_detail: bool = False) -> dict[str, str]:
+        actions = super()._visible_custom_actions(request, in_detail)
+        if in_detail and (status := getattr(request.state, "group_status", None)) is not None:
+            keep = {"pending": {"accept", "refuse"}, "accepted": {"ungroup"}}.get(status, set())
+            return {slug: label for slug, label in actions.items() if slug in keep}
+        return actions
+
     @action("ungroup", "Ungroup", "Take the selected groups apart — every member shows on its own again?")
     async def ungroup(self, request: Request) -> RedirectResponse:
+        done, reasons = 0, {}
         for pk in filter(None, request.query_params.get("pks", "").split(",")):
             try:
                 await run_in_threadpool(groups.ungroup, int(pk), request.session["key_name"])
+                done += 1
             except (LookupError, groups.NotAccepted):
-                pass  # decided or undone meanwhile: nothing left to do
-        return RedirectResponse(request.url_for("admin:list", identity=self.identity), status_code=302)
+                reasons["not live any more"] = reasons.get("not live any more", 0) + 1
+            except ValueError:
+                reasons["not a group id"] = reasons.get("not a group id", 0) + 1
+        _flash_result(request, "Ungrouped", done, reasons)
+        return RedirectResponse(back_to(request, str(request.url_for("admin:list", identity=self.identity))),
+                                status_code=302)
 
     @action("accept", "Accept", "Apply the selected pending groups?")
     async def accept(self, request: Request) -> RedirectResponse:
-        return await self._decide(request, "accepted")
+        return await self._decide(request, "accepted", "Accepted")
 
     @action("refuse", "Refuse", "Never group the selected member sets?")
     async def refuse(self, request: Request) -> RedirectResponse:
-        return await self._decide(request, "refused")
+        return await self._decide(request, "refused", "Refused")
 
-    async def _decide(self, request: Request, verdict: str) -> RedirectResponse:
+    async def _decide(self, request: Request, verdict: str, verb: str) -> RedirectResponse:
+        done, reasons = 0, {}
         for pk in filter(None, request.query_params.get("pks", "").split(",")):
             try:
-                await run_in_threadpool(groups.decide, int(pk), verdict, request.session["key_name"])
-            except (LookupError, groups.NotPending, groups.CannotLink, groups.AlreadyGrouped, ValueError):
-                pass  # decided meanwhile, or a merge made the set stale since it was proposed
-        return RedirectResponse(request.url_for("admin:list", identity=self.identity), status_code=302)
+                gid = int(pk)
+            except ValueError:
+                reasons["not a group id"] = reasons.get("not a group id", 0) + 1
+                continue
+            try:
+                await run_in_threadpool(groups.decide, gid, verdict, request.session["key_name"])
+                done += 1
+            except groups.CannotLink:
+                reasons["two members cannot link"] = reasons.get("two members cannot link", 0) + 1
+            except groups.AlreadyGrouped:
+                reasons["a member is in a live group"] = reasons.get("a member is in a live group", 0) + 1
+            except groups.RefusedSet:
+                reasons["a human already closed this set"] = reasons.get("a human already closed this set", 0) + 1
+            except (LookupError, groups.NotPending, ValueError):
+                # decided meanwhile, or a merge made the set stale since it was proposed
+                reasons["no longer waiting or its set is stale"] = reasons.get("no longer waiting or its set is stale", 0) + 1
+        _flash_result(request, verb, done, reasons)
+        return RedirectResponse(back_to(request, str(request.url_for("admin:list", identity=self.identity))),
+                                status_code=302)
+
+
+def _flash_result(request: Request, verb: str, done: int, reasons: dict) -> None:
+    """Say what a group action applied and why the rest did not go through."""
+    if done:
+        Flash.success(request, f"{verb} {done} group{'s' if done != 1 else ''}")
+    if reasons:
+        Flash.warning(request, "Skipped " + ", ".join(f"{n}× {why}" for why, n in reasons.items()))
+    if not done and not reasons:
+        Flash.warning(request, "Nothing to decide: no groups selected")
 
 
 PAGE_SIZE = 25
