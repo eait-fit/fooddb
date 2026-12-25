@@ -2,6 +2,7 @@
 the free self-host key requests an admin decides."""
 
 import secrets
+from datetime import UTC, datetime
 
 from sqlalchemy import text
 
@@ -82,18 +83,49 @@ def keys(account_id: int) -> list[dict]:
             {"a": account_id}).mappings()]
 
 
-def request_key(account_id: int) -> bool:
-    """Queue this account for a free self-host key. True when a new pending request landed; False when
+def request_key(account_id: int) -> int | None:
+    """Queue this account for a free self-host key. The id of the new pending request; None when
     one already waits (a second click is not a second request, and must not mail again) or when the
     account is already self-host — an approved account has its free keys and asks nothing more."""
     with engine().begin() as conn:
         selfhost = conn.execute(text("select selfhost from account where id = :a for update"),
                                 {"a": account_id}).scalar()
         if selfhost is None or selfhost:
-            return False
+            return None
         return conn.execute(text("insert into key_request (account_id) values (:a) "
                                  "on conflict (account_id) where status = 'pending' do nothing returning id"),
-                            {"a": account_id}).scalar() is not None
+                            {"a": account_id}).scalar()
+
+
+def _day(t: datetime) -> str:
+    return t.astimezone(UTC).strftime("%d %b %Y")
+
+
+def request_facts(request_id: int) -> dict | None:
+    """A key request, who asks, and `facts`: label and value of what an admin decides from."""
+    with engine().connect() as conn:
+        row = conn.execute(text("""
+            select r.id, r.status, r.created_at, r.decided_at, r.decided_by, a.email, a.created_at as account_created,
+                (select count(*) from key_request e where e.account_id = a.id and e.id < r.id) as earlier,
+                last.status as last_status, last.decided_at as last_decided,
+                (select count(*) from api_key k where k.account_id = a.id and k.revoked_at is null) as keys,
+                (select count(*) from api_key k where k.account_id = a.id and k.revoked_at is null and k.day_limit is not null) as free_keys
+            from key_request r join account a on a.id = r.account_id
+            left join lateral (select status, decided_at from key_request e where e.account_id = a.id and e.id < r.id
+                               order by e.id desc limit 1) last on true
+            where r.id = :r"""), {"r": request_id}).mappings().first()
+    if row is None:
+        return None
+    if row["earlier"]:
+        verdict = "approved" if row["last_status"] == "approved" else "declined"
+        earlier = f"{row['earlier']}, the last one {verdict} on {_day(row['last_decided'])}" if row["last_decided"] else str(row["earlier"])
+    else:
+        earlier = "none, this is the first"
+    return dict(row) | {"facts": [
+        ("Requested", row["created_at"].astimezone(UTC).strftime("%d %b %Y, %H:%M UTC")),
+        ("Account made", row["account_created"].astimezone(UTC).strftime("%d %b %Y, %H:%M UTC")),
+        ("Earlier requests", earlier),
+        ("Active keys", f"{row['keys']}, {row['free_keys'] or 'none'} of them free" if row["keys"] else "none")]}
 
 
 def request_state(account_id: int) -> dict | None:

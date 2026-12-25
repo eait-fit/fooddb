@@ -34,7 +34,7 @@ def outbox(monkeypatch):
 
     sent: list[tuple[str, str]] = []
     monkeypatch.setenv("FOODDB__BACKEND__MAIL", "log")
-    monkeypatch.setattr(mail, "send", lambda to, subject, body: sent.append((to, body)))
+    monkeypatch.setattr(mail, "send", lambda to, subject, body, html=None: sent.append((to, body)))
     return sent
 
 

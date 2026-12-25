@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{ title }}</title></head>
+<body style="margin:0;padding:24px 12px;background:#f4f5f7;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1d273b">
+<table role="presentation" align="center" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #e6e8ec;border-radius:10px">
+<tr><td style="padding:24px 24px 4px;font-size:18px;font-weight:700">{{ title }}</td></tr>
+<tr><td style="padding:0 24px 16px;font-size:16px;line-height:1.4;word-break:break-all">{{ who }}</td></tr>
+<tr><td style="padding:0 24px 8px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:14px;line-height:1.4">
+{% for label, value in facts %}<tr><td style="padding:8px 12px 8px 0;border-top:1px solid #e6e8ec;color:#667085;white-space:nowrap;vertical-align:top">{{ label }}</td><td style="padding:8px 0;border-top:1px solid #e6e8ec;width:100%">{{ value }}</td></tr>
+{% endfor %}</table></td></tr>
+<tr><td style="padding:12px 24px 4px">
+<table role="presentation" cellpadding="0" cellspacing="0"><tr>
+<td style="padding-right:10px"><a href="{{ link }}&amp;choice=approve" style="display:inline-block;padding:12px 22px;border-radius:8px;background:#1f7a33;color:#ffffff;font-size:15px;font-weight:600;text-decoration:none">Approve</a></td>
+<td><a href="{{ link }}&amp;choice=decline" style="display:inline-block;padding:11px 21px;border-radius:8px;border:1px solid #c02f2f;color:#c02f2f;font-size:15px;font-weight:600;text-decoration:none">Decline</a></td>
+</tr></table></td></tr>
+<tr><td style="padding:10px 24px 24px;font-size:13px;line-height:1.5;color:#667085">A button opens the request in fooddb with your choice selected. Nothing is decided until you confirm it there. <a href="{{ link }}" style="color:#2f6fed">Open the request</a></td></tr>
+</table></body></html>
