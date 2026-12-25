@@ -194,17 +194,38 @@ def revoke_key(key_id: int, account: dict = ACCOUNT):
     return RedirectResponse("/portal", 303, headers=HEADERS)
 
 
+def _shown(address: str, limit: int = 100) -> str:
+    """An address somebody else typed, for a mail to us: printable, short, and with no URL a mail client would link."""
+    address = "".join(c if c.isprintable() else "?" for c in address).replace("://", ": //")
+    return address if len(address) <= limit else address[:limit - 1] + "\u2026"
+
+
+def _request_mail(request_id: int) -> tuple[str, str | None]:
+    """The notice of a new key request, as text and HTML. Its links only open the request in the admin with a
+    choice selected: a mail scanner follows links, so none may decide, and none carries a token."""
+    asked = accounts.request_facts(request_id)
+    who, title = _shown(asked["email"]), "Request for a free self-host key"
+    facts = "".join(f"{label}: {value}\n" for label, value in asked["facts"])
+    base = os.environ.get("FOODDB__BACKEND__PUBLIC_URL", "").rstrip("/")
+    if not base:
+        return f"{who} asks for a free self-host key.\n\n{facts}\nDecide at /admin/key-requests.\n", None
+    link = f"{base}/admin/key-requests?request={request_id}"
+    body = (f"{who} asks for a free self-host key.\n\n{facts}\nApprove: {link}&choice=approve\nDecline: {link}&choice=decline\n"
+            f"Open the request: {link}\n\nA link opens the request with your choice selected. Nothing is decided until you confirm it there.\n")
+    return body, TEMPLATES.get_template("mail_key_request.html").render(title=title, who=who, facts=asked["facts"], link=link)
+
+
 @router.post("/portal/request-key", dependencies=[CSRF_OK])
 def request_key(request: Request, account: dict = ACCOUNT):
     """Queue this account for a free self-host key and tell us about a new request. The row is what the
     admin page decides from: it lands before the mail, so a mail failure never hides a request. A day
     cap on the mails keeps a flood of new accounts from flooding the admin address."""
-    if accounts.request_key(account["id"]):
+    if (request_id := accounts.request_key(account["id"])) is not None:
         if (to := os.environ.get("FOODDB__BACKEND__ADMIN_EMAIL")) and \
                 auth.hit("selfhost-request-mail", "day")[0] <= accounts.SELFHOST_MAILS_PER_DAY:
             try:
-                mail.send(to, "fooddb: self-host key request",
-                          f"{account['email']} asks for a free self-host key. Decide at /admin/key-requests.\n")
+                body, html = _request_mail(request_id)
+                mail.send(to, "fooddb: self-host key request", body, html=html)
             except (httpx.HTTPError, RuntimeError):
                 log.exception("key-request mail failed for account %s", account["id"])
     return RedirectResponse("/portal", 303, headers=HEADERS)

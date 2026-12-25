@@ -15,8 +15,8 @@ from pathlib import Path
 from urllib.parse import quote, urlencode, urlsplit
 
 from fastapi import FastAPI, Request
-from fastapi.responses import RedirectResponse, Response
-from markupsafe import Markup
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from markupsafe import Markup, escape
 from sqladmin import Admin, BaseView, Flash, ModelView, action, expose
 from sqladmin.authentication import AuthenticationBackend, login_required
 from sqladmin.filters import AllUniqueStringValuesFilter, BooleanFilter, StaticValuesFilter, get_column_obj
@@ -491,21 +491,33 @@ class PurchaseView(ModelView, model=Purchase):
 class KeyLogin(AuthenticationBackend):
     """The password field takes an admin-scope key. Each request checks that the key is still active."""
 
-    async def login(self, request: Request) -> bool:
+    async def login(self, request: Request) -> bool | Response:
         caller = await run_in_threadpool(auth.lookup, str((await request.form()).get("password", "")))
         if caller is None or "admin" not in caller.scopes:
             return False
         request.session.update(key_id=caller.key_id, key_name=caller.name, csrf=secrets.token_urlsafe(24))
+        if query := adminpages.opened_query(request):
+            return RedirectResponse(f"{request.url_for('admin:view-key-requests')}{query}", status_code=302)
         return True
 
     async def logout(self, request: Request) -> bool:
         request.session.clear()
         return True
 
-    async def authenticate(self, request: Request) -> bool:
+    async def authenticate(self, request: Request) -> bool | Response:
         key_id = request.session.get("key_id")
         caller = key_id is not None and await run_in_threadpool(auth.by_id, key_id)
-        return bool(caller) and "admin" in caller.scopes
+        if caller and "admin" in caller.scopes:
+            return True
+        page, query = request.url_for("admin:view-key-requests"), adminpages.opened_query(request)
+        if request.method != "GET" or request.url.path != page.path or not query:
+            return False
+        # A link in a webmail comes from another site, so the browser held the strict session cookie back.
+        # A page of ours that goes on to the same address is the same site, and gets it sent.
+        if request.headers.get("sec-fetch-site") == "cross-site":
+            return HTMLResponse(f'<!doctype html><meta http-equiv="refresh" content="0;url={escape(f"{page.path}{query}")}">'
+                                '<title>fooddb admin</title>', headers={"Cache-Control": "no-store"})
+        return RedirectResponse(f"{request.url_for('admin:login')}{query}", status_code=302)
 
 
 class FooddbAdmin(Admin):
@@ -526,6 +538,7 @@ def mount(app: FastAPI) -> None:
     admin = FooddbAdmin(app, session_maker=sessionmaker(class_=PendingSession), title="fooddb admin",
                   authentication_backend=login, templates_dir=str(Path(__file__).parent / "templates"))
     admin.templates.env.filters["short"] = checks.short
+    admin.templates.env.globals["opened_query"] = adminpages.opened_query
     admin.add_base_view(adminpages.OverviewView)
     admin.add_base_view(ReviewView)
     admin.add_view(PendingView)

@@ -15,7 +15,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 
-from fooddb import mail, ops
+from fooddb import accounts, mail, ops
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +48,22 @@ def _int(value, default: int = 0) -> int:
         return int(value)
     except (TypeError, ValueError):
         return default
+
+
+def opened_request(request: Request) -> tuple[int, str] | None:
+    """The key request a link opens, and the choice it preselects ("approve", "decline" or ""). Only these two
+    values are read out of a link and carried through the sign-in, never an address to go to: some admin
+    actions are GET links, and a sign-in that follows one from a mail would run it."""
+    asked, choice = request.query_params.get("request", ""), request.query_params.get("choice", "")
+    if not (asked.isascii() and asked.isdigit() and len(asked) <= 18):
+        return None
+    return int(asked), choice if choice in ("approve", "decline") else ""
+
+
+def opened_query(request: Request) -> str:
+    if (opened := opened_request(request)) is None:
+        return ""
+    return f"?request={opened[0]}" + (f"&choice={opened[1]}" if opened[1] else "")
 
 
 class OverviewView(BaseView):
@@ -157,7 +173,10 @@ class KeyRequestsView(BaseView):
 
     @expose("/key-requests", identity="key-requests")
     async def page(self, request: Request):
-        return await _render(self, request, "admin_key_requests.html", {"items": await run_in_threadpool(ops.key_requests_report)},
+        opened, choice = opened_request(request) or (None, "")
+        return await _render(self, request, "admin_key_requests.html",
+                             {"items": await run_in_threadpool(ops.key_requests_report), "opened": opened, "choice": choice,
+                              "asked": await run_in_threadpool(accounts.request_facts, opened) if opened is not None else None},
                              "Free keys for self-hosted Calodex, pending first")
 
     async def _decide(self, request: Request, approve: bool):
@@ -176,7 +195,7 @@ class KeyRequestsView(BaseView):
                                         f"Sign in to the portal to claim it{': ' + base + '/portal' if base else ''}.\n")
             except (httpx.HTTPError, RuntimeError) as e:
                 log.warning("approval mail for request %s failed: %s", row["request"], type(e).__name__)
-        return _back(request, "key-requests", f"{row['email']}: {row['request']} " + ("approved" if approve else "rejected"))
+        return _back(request, "key-requests", f"{row['email']}: {row['request']} " + ("approved" if approve else "declined"))
 
     @expose("/key-requests/{request_id:int}/approve", methods=["POST"], identity="key-requests-approve")
     async def approve(self, request: Request):

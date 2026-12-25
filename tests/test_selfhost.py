@@ -26,7 +26,7 @@ def outbox(monkeypatch):
 
     sent: list[tuple[str, str]] = []
     monkeypatch.setenv("FOODDB__BACKEND__MAIL", "log")
-    monkeypatch.setattr(mail, "send", lambda to, subject, body: sent.append((to, body)))
+    monkeypatch.setattr(mail, "send", lambda to, subject, body, html=None: sent.append((to, body)))
     return sent
 
 
@@ -91,7 +91,7 @@ def test_a_request_with_failed_admin_mail_still_reaches_the_admin_page(monkeypat
 
     sent: list[tuple[str, str]] = []
 
-    def fail_admin(to, subject, body):
+    def fail_admin(to, subject, body, html=None):
         if to == "admin@example.com":
             raise RuntimeError("smtp down")
         sent.append((to, body))
