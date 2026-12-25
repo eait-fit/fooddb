@@ -7,6 +7,7 @@ dropped" is a fact about that log. `scripts/db.sh` is proven apart, with a stub 
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -196,6 +197,29 @@ def test_another_trees_claim_counts_however_its_file_spells_it(lab, line):
     (other / ".env.worktree").write_text(f"{line}\nFOODDB_TEST_DB_NAME=fooddb_u__test\n")
     lab.env_file("FOODDB_DB_NAME=fooddb_u\nFOODDB_TEST_DB_NAME=fooddb_t__test\n")
     lab.refused(str(other))
+
+
+def test_a_branch_name_is_never_shell_code(lab):
+    """The file `setup` writes is sourced by its own tree and by every other one."""
+    branch = "fix-(x)$(touch${IFS}ran)'q"
+    odd = lab.root / "odd"
+    git(lab.main, "worktree", "add", "-q", "-b", branch, str(odd))
+
+    def env(tree, cmd):
+        r = subprocess.run([sys.executable, "scripts/dev_env.py", cmd], cwd=tree, capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        return r.stdout + r.stderr
+
+    env(odd, "setup")
+    first = (odd / ".env.worktree").read_text()
+    env(odd, "setup")  # a second run reads its own file back
+    assert (odd / ".env.worktree").read_text() == first
+    assert env(odd, "branch-check") == "" and branch in env(odd, "ls")
+    r = subprocess.run(["sh", "-euc", '. ./.env.worktree; printf %s "$FOODDB_BRANCH"'], cwd=odd, capture_output=True, text=True)
+    assert r.stdout == branch, r.stderr
+    code, out = lab.retire()  # and the odd neighbour is in nobody's way
+    assert code == 0, out
+    assert not list(lab.root.rglob("ran"))
 
 
 def without(lab, tool):

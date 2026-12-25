@@ -25,6 +25,7 @@ Stdlib only: this runs before `uv sync` has.
 
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -118,7 +119,15 @@ def read_env(root: Path = ROOT) -> dict[str, str]:
         lines = (root / ENV_FILE).read_text().splitlines()
     except OSError:
         return {}
-    return dict(l.split("=", 1) for l in lines if "=" in l and not l.startswith("#"))
+    return {k: _unquoted(v) for k, v in (l.split("=", 1) for l in lines if "=" in l and not l.startswith("#"))}
+
+
+def _unquoted(value: str) -> str:
+    try:
+        words = shlex.split(value)
+    except ValueError:
+        return value
+    return words[0] if len(words) == 1 else value
 
 
 def sourced_names(root: Path) -> list[str] | None:
@@ -170,7 +179,8 @@ def setup() -> None:
     values = derive()
     safe(values)
     body = "# Derived by scripts/dev_env.py. Re-run `./dev env setup` rather than editing.\n"
-    body += "".join(f"{k}={v}\n" for k, v in values.items())
+    # Quoted: shells source this file, other worktrees' too, and a branch may be named `x$(cmd)`.
+    body += "".join(f"{k}={shlex.quote(v)}\n" for k, v in values.items())
     (ROOT / ENV_FILE).write_text(body)
     show(values)
 
