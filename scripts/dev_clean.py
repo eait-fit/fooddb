@@ -167,7 +167,9 @@ def dirty_count(path: Path) -> int | None:
 
 
 def retire_blocker(path: Path, exists: bool, main: Path, cwd: Path,
-                   all_paths: list[Path]) -> str | None:
+                   all_paths: list[Path], accept_dirt: bool = False) -> str | None:
+    """`accept_dirt`: its uncommitted changes were accepted for deletion (dev_retire.py). A
+    status that cannot be read still refuses."""
     if path == main:
         return "it is the main worktree"
     if path == cwd or str(cwd).startswith(str(path) + "/"):
@@ -187,7 +189,7 @@ def retire_blocker(path: Path, exists: bool, main: Path, cwd: Path,
     dirty = dirty_count(path)
     if dirty is None:
         return "its git status could not be read"
-    if dirty > 0:
+    if dirty > 0 and not accept_dirt:
         return f"it has {dirty} uncommitted change{'' if dirty == 1 else 's'}"
     mid = in_progress(path)
     if mid:
@@ -529,7 +531,7 @@ def live_db_names(paths: list[Path]) -> set[str]:
     return live
 
 
-NEVER_DB = {"fooddb", "fooddb__test"}
+NEVER_DB = set(dev_env.MAIN_DBS)
 
 
 def dumps_guard(tree: str, target: Path) -> str | None:
