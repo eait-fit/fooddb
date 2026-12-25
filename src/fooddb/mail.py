@@ -17,7 +17,8 @@ def configured() -> bool:
     return backend() in ("resend", "log")
 
 
-def send(to: str, subject: str, body: str) -> None:
+def send(to: str, subject: str, body: str, html: str | None = None) -> None:
+    """`body` is plain text and complete on its own; `html` is the same message for a client that shows it."""
     match backend():
         case "log":
             log.info("mail to %s: %s\n%s", to, subject, body)
@@ -27,6 +28,6 @@ def send(to: str, subject: str, body: str) -> None:
             if not key or not sender:
                 raise RuntimeError("set FOODDB__BACKEND__RESEND_API_KEY and FOODDB__BACKEND__MAIL_FROM")
             httpx.post("https://api.resend.com/emails", headers={"Authorization": f"Bearer {key}"}, timeout=15,
-                       json={"from": sender, "to": [to], "subject": subject, "text": body}).raise_for_status()
+                       json={"from": sender, "to": [to], "subject": subject, "text": body} | ({"html": html} if html else {})).raise_for_status()
         case _:
             raise RuntimeError("no mail backend: set FOODDB__BACKEND__RESEND_API_KEY (or FOODDB__BACKEND__MAIL=log for development)")
