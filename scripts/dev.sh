@@ -10,6 +10,9 @@
 #   ./dev clean [--yes]              what a clean removes: merged worktrees, their databases
 #                                    and caches — asks on a terminal, a dry run in a pipe;
 #                                    --yes applies
+#   ./dev retire <path> [--decide=delete]   one worktree, whole: its services, its databases,
+#                                    the tree. Refuses one with work or somebody in it;
+#                                    --decide=delete accepts its uncommitted changes
 #   ./dev fetch [off|off-dump|off-images|fdc|table|match|all] [...]   queue work for the worker (`off --max-files 7`,
 #                                    `fdc --dataset sr_legacy`, `table --source ciqual`; `off-dump` = the full
 #                                    ~13 GB OFF dump, streamed, hours; `off-images --limit 50` = OFF photo
@@ -404,6 +407,7 @@ case "${1:-}" in
   status)  cmd_status ;;
   ls)      shift; dev_env ls "$@" ;;
   clean)   shift; exec uv run --no-project python scripts/dev_clean.py "$@" ;;
+  retire)  shift; exec uv run --no-project python scripts/dev_retire.py "$@" ;;
   logs)    shift; cmd_logs "$@" ;;
   db)      shift; exec sh scripts/db.sh "$@" ;;
   install) shift; exec sh scripts/install.sh "$@" ;;

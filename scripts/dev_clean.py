@@ -94,7 +94,10 @@ PROC_ENV = {**os.environ,
 
 def sh(args: list[str], cwd: Path | str = ROOT, env: dict | None = None) -> str | None:
     """stdout on success, else None — None is 'could not ask', never an empty answer."""
-    r = subprocess.run(args, cwd=cwd, capture_output=True, text=True, env=env)
+    try:
+        r = subprocess.run(args, cwd=cwd, capture_output=True, text=True, env=env)
+    except OSError:   # the tool is not there
+        return None
     return r.stdout if r.returncode == 0 else None
 
 
@@ -167,7 +170,9 @@ def dirty_count(path: Path) -> int | None:
 
 
 def retire_blocker(path: Path, exists: bool, main: Path, cwd: Path,
-                   all_paths: list[Path]) -> str | None:
+                   all_paths: list[Path], accept_dirt: bool = False) -> str | None:
+    """`accept_dirt`: its uncommitted changes were accepted for deletion (dev_retire.py). A
+    status that cannot be read still refuses."""
     if path == main:
         return "it is the main worktree"
     if path == cwd or str(cwd).startswith(str(path) + "/"):
@@ -187,7 +192,7 @@ def retire_blocker(path: Path, exists: bool, main: Path, cwd: Path,
     dirty = dirty_count(path)
     if dirty is None:
         return "its git status could not be read"
-    if dirty > 0:
+    if dirty > 0 and not accept_dirt:
         return f"it has {dirty} uncommitted change{'' if dirty == 1 else 's'}"
     mid = in_progress(path)
     if mid:
@@ -390,8 +395,11 @@ def cwds() -> dict[int, str] | None:
     the failure — this very process always has a cwd)."""
     # From /, not the default cwd: lsof lists itself, and a cwd inside the repo would read
     # as a live process rooted in a tree — the very thing this scan is there to rule out.
-    r = subprocess.run(["lsof", "-a", "-d", "cwd", "-Fpn"], cwd="/",
-                       capture_output=True, text=True, env=PROC_ENV)
+    try:
+        r = subprocess.run(["lsof", "-a", "-d", "cwd", "-Fpn"], cwd="/",
+                           capture_output=True, text=True, env=PROC_ENV)
+    except OSError:   # no lsof here
+        return None
     out: dict[int, str] = {}
     pid = 0
     for line in r.stdout.splitlines():
@@ -519,17 +527,21 @@ def pg_databases() -> dict[str, Db] | None:
     return dbs
 
 
-def live_db_names(paths: list[Path]) -> set[str]:
+def live_db_names(paths: list[Path]) -> set[str] | None:
+    """The databases these worktrees claim, read as db.sh reads them. None when one tree's claim
+    cannot be read: then no database is proven an orphan."""
     live = {"fooddb"}
     for p in paths:
-        env = dev_env.read_env(p)
-        for k in ("FOODDB_DB_NAME", "FOODDB_TEST_DB_NAME"):
-            if env.get(k):
-                live.add(env[k])
+        if not (p / dev_env.ENV_FILE).exists():
+            continue
+        names = dev_env.sourced_names(p)
+        if names is None:
+            return None
+        live.update(n for n in names if n)
     return live
 
 
-NEVER_DB = {"fooddb", "fooddb__test"}
+NEVER_DB = set(dev_env.MAIN_DBS)
 
 
 def dumps_guard(tree: str, target: Path) -> str | None:
@@ -578,6 +590,8 @@ def db_still_orphan(name: str) -> str | None:
     except subprocess.CalledProcessError:
         return "its claims could not be re-read"
     live = live_db_names([p for p, _ in trees if p.is_dir()])
+    if live is None:
+        return "its claims could not be re-read"
     if name in live:
         return "a worktree now names it"
     out = sh(["docker", "exec", "-i", PG_CONTAINER, "psql", "-XqtA", "-U", PG_USER,
@@ -763,10 +777,13 @@ def plan_rest(survivors: list[tuple[Path, str]], gone: list[tuple[Path, str]], f
                               "orphan databases stay"))
     else:
         dbs = pg_databases()
+        live = live_db_names([p for p, _ in survivors])
         if dbs is None:
             db_acts.append(Action("SKIP   psql did not answer — orphan databases stay"))
+        elif live is None:
+            db_acts.append(Action(f"SKIP   a worktree's {dev_env.ENV_FILE} could not be read — "
+                                  "orphan databases stay"))
         else:
-            live = live_db_names([p for p, _ in survivors])
             for name in orphan_dbs(sorted(dbs), live):
                 db = dbs[name]
                 # Hand tables can hold work only a dev database would have; a `__test`
