@@ -104,6 +104,14 @@ class TestSlotDatabases:
         live = {"fooddb_a", "fooddb_a__test"}
         assert dev_clean.orphan_dbs(candidates, live) == ["fooddb_b__test"]
 
+    def test_a_claim_counts_as_the_shell_reads_it(self, tmp_path):
+        """A database is an orphan only when no tree's own db.sh would use it."""
+        env = tmp_path / ".env.worktree"
+        env.write_text("export FOODDB_DB_NAME=fooddb_u # mine\nFOODDB_TEST_DB_NAME='fooddb_u__test'\n")
+        assert dev_clean.live_db_names([tmp_path]) == {"fooddb", "fooddb_u", "fooddb_u__test"}
+        env.write_text("exit 3\n")
+        assert dev_clean.live_db_names([tmp_path]) is None
+
     def test_orphans_include_test_databases_named_by_hand(self):
         candidates = ["fooddb", "fooddb_a", "orv204_r2_s2__test", "orv206_a__test",
                       "scratch", "postgres"]

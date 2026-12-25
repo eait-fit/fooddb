@@ -122,11 +122,11 @@ def read_env(root: Path = ROOT) -> dict[str, str]:
 
 
 def sourced_names(root: Path) -> list[str] | None:
-    """The dev and test database names as db.sh gets them: the shell reads the file, so quotes and
-    `export` count as they do there. None when it cannot be read."""
+    """The dev and test database names as db.sh gets them: the shell reads the file, so quotes, `export`
+    and comments count as they do there. "" for a name it does not set, None when it cannot be read."""
     env = {k: v for k, v in os.environ.items() if k not in DERIVED_KEYS}
     r = subprocess.run(
-        ["sh", "-euc", '. "$1" >/dev/null; printf "%s\\n%s\\n" "$FOODDB_DB_NAME" "$FOODDB_TEST_DB_NAME"',
+        ["sh", "-euc", '. "$1" >/dev/null; printf "%s\\n%s\\n" "${FOODDB_DB_NAME-}" "${FOODDB_TEST_DB_NAME-}"',
          "sh", str(root / ENV_FILE)], cwd=root, env=env, capture_output=True, text=True)
     names = r.stdout.splitlines()
     return names if r.returncode == 0 and len(names) == 2 else None
@@ -142,10 +142,12 @@ def name_problem(names: list[str], root: Path) -> str | None:
         if name in MAIN_DBS and root != trees[0][0]:
             return f"database {name} is the main checkout's"
         for path, _ in trees:
-            if path == root:
+            if path == root or not (path / ENV_FILE).exists():
                 continue
-            other = read_env(path)
-            if name in (other.get(k, "").strip("\"'") for k in ("FOODDB_DB_NAME", "FOODDB_TEST_DB_NAME")):
+            theirs = sourced_names(path)
+            if theirs is None:
+                return f"whether {path} owns database {name} could not be read from its {ENV_FILE}"
+            if name in theirs:
                 return f"database {name} already belongs to {path}"
     return None
 

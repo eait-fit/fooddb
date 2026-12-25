@@ -170,7 +170,8 @@ class TestWork:
     (OWN + "export FOODDB_DB_NAME=fooddb\n", "main checkout's"),
     ("FOODDB_DB_NAME=fooddb_t\nFOODDB_TEST_DB_NAME=fooddb__test\n", "main checkout's"),
     ("FOODDB_DB_NAME='a b'\nFOODDB_TEST_DB_NAME=x\n", "not a safe database name"),
-    ("FOODDB_DB_NAME=fooddb_t\n", "could not be read"),
+    ("FOODDB_DB_NAME=fooddb_t\n", "not a safe database name"),
+    (OWN + "exit 3\n", "could not be read"),
     ("FOODDB_DB_NAME=fooddb_u\nFOODDB_TEST_DB_NAME=fooddb_u__test\n", "already belongs to"),
 ])
 def test_a_database_that_is_not_the_trees_own_refuses(lab, text, why):
@@ -180,6 +181,31 @@ def test_a_database_that_is_not_the_trees_own_refuses(lab, text, why):
     lab.env_file(text)
     # What the caller has exported must not stand in for what the file does not say.
     lab.refused(why, FOODDB_TEST_DB_NAME="fooddb_t__test")
+
+
+# How another tree's file can name fooddb_u so that its own db.sh really uses it.
+SPELLINGS = ["FOODDB_DB_NAME=fooddb_u", 'FOODDB_DB_NAME="fooddb_u"', "export FOODDB_DB_NAME=fooddb_u",
+             "FOODDB_DB_NAME=fooddb_u ", "FOODDB_DB_NAME=fooddb_u # mine", "exit 3"]
+
+
+@pytest.mark.parametrize("line", SPELLINGS)
+def test_another_trees_claim_counts_however_its_file_spells_it(lab, line):
+    """The last one cannot be read at all: nobody knows what that tree owns."""
+    other = lab.root / "other"
+    git(lab.main, "worktree", "add", "-q", "-b", "u", str(other))
+    (other / ".env.worktree").write_text(f"{line}\nFOODDB_TEST_DB_NAME=fooddb_u__test\n")
+    lab.env_file("FOODDB_DB_NAME=fooddb_u\nFOODDB_TEST_DB_NAME=fooddb_t__test\n")
+    lab.refused(str(other))
+
+
+def without(lab, tool):
+    """A PATH with every tool these scripts use but one."""
+    bin = lab.root / f"no-{tool}"
+    bin.mkdir()
+    for name in ("sh", "bash", "git", "uv", "ps", "lsof", "dirname", "awk", "sed", "cat", "du", "docker", "env"):
+        if name != tool and (real := shutil.which(name)):
+            (bin / name).symlink_to(real)
+    return str(bin)
 
 
 class TestProcesses:
@@ -224,6 +250,14 @@ class TestProcesses:
         lsof.write_text("#!/bin/sh\nexit 1\n")
         lsof.chmod(0o755)
         lab.refused("lsof", PATH=f"{lsof.parent}:{os.environ['PATH']}")
+
+
+def test_no_lsof_or_ps_at_all_refuses_with_a_reason(lab, sitting):
+    lab.refused("lsof listed no working directories", PATH=without(lab, "lsof"))
+    # Without ps nothing proves that the process is the tree's own service.
+    p = sitting(TestProcesses.SERVICE)
+    TestProcesses().pidfile(lab, "worker", p.pid)
+    lab.refused("not its services", PATH=without(lab, "ps"))
 
 
 def test_work_that_appears_while_the_services_stop_keeps_the_databases(lab):
@@ -271,17 +305,35 @@ class TestDbSh:
         assert 'drop database if exists "fooddb" with (force)' in docker, out
 
 
-def test_left_says_when_it_could_not_look(lab):
+@pytest.fixture()
+def with_origin(lab):
+    """`./dev clean` fetches first."""
     """The dry run's words are left.sh's input: this fails when either side is reworded alone."""
     origin = lab.root / "origin.git"
     git(lab.root, "clone", "-q", "--bare", str(lab.main), str(origin))
     git(lab.main, "remote", "add", "origin", str(origin))
     git(lab.main, "fetch", "-q", "origin")
+    return lab
+
+
+def left(lab, **env):
+    r = subprocess.run([lab.main / ".agent-fleet" / "left.sh"], capture_output=True, text=True,
+                       env={**os.environ, "FOODDB_CLEAN_PG_CONTAINER": "fooddb-no-such-container", **env})
+    assert r.returncode == 0, r.stderr
+    return r.stdout
+
+
+def test_left_says_when_it_could_not_look(with_origin):
+    """The dry run's words are left.sh's input: this fails when either side is reworded alone."""
+    lab = with_origin
     git(lab.main, "worktree", "add", "-q", "-b", "ghost", str(lab.root / "ghost"))
     shutil.rmtree(lab.root / "ghost")
-    r = subprocess.run([lab.main / ".agent-fleet" / "left.sh"], capture_output=True, text=True,
-                       env={**os.environ, "FOODDB_CLEAN_PG_CONTAINER": "fooddb-no-such-container"})
-    assert r.returncode == 0, r.stderr
-    assert "- could not look for left databases: the shared Postgres is not running" in r.stdout
-    assert f"- {lab.root}/ghost  directory gone" in r.stdout
-    assert str(lab.tree) not in r.stdout  # it exists: not left behind
+    out = left(lab)
+    assert "- could not look for left databases: the shared Postgres is not running" in out
+    assert f"- {lab.root}/ghost  directory gone" in out
+    assert str(lab.tree) not in out  # it exists: not left behind
+
+
+def test_left_says_when_there_is_no_lsof(with_origin):
+    out = left(with_origin, PATH=without(with_origin, "lsof"))
+    assert "- could not look for left processes: leftover processes  lsof did not answer" in out
