@@ -922,7 +922,12 @@ def run_step(s: Step) -> tuple[bool, str]:
 
 def apply(actions: list[Action], yes: bool) -> tuple[int, int]:
     """The steps of the listed actions. Returns (freed KB, failed steps): an item's size is
-    freed only when all its steps ran, and an item stops at its first failed step."""
+    freed only when all its steps ran, and an item stops at its first failed step.
+    What makes the run fail goes to stderr with its reason, apart from the long listing."""
+    def say(line: str, fails: bool) -> None:
+        sys.stdout.flush()  # one log of both streams keeps their order
+        print(line, file=sys.stderr if fails else sys.stdout)
+
     freed = 0
     failed = 0
     for a in actions:
@@ -931,7 +936,7 @@ def apply(actions: list[Action], yes: bool) -> tuple[int, int]:
                 print(f"      → {' '.join(s.cmd)}")
             continue
         if a.guard and (why := a.guard()):
-            print(f"    — {a.name or a.line}: skipped — {why} (the plan's verdict no longer holds)")
+            say(f"    — {a.name or a.line}: skipped — {why} (the plan's verdict no longer holds)", not a.advisory)
             if not a.advisory:
                 failed += 1
             continue
@@ -941,7 +946,7 @@ def apply(actions: list[Action], yes: bool) -> tuple[int, int]:
             line = f"    {'✓' if ok else '✗'} {a.name + ': ' if a.name else ''}{s.label}"
             if note:
                 line += f" — {note}"
-            print(line)
+            say(line, not ok and not a.advisory)
             if not ok:
                 if not a.advisory:
                     failed += 1

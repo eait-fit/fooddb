@@ -359,6 +359,21 @@ class TestUvCachePrune:
         freed, failed = dev_clean.apply([errored], True)
         assert failed == 0 and "✗" in capsys.readouterr().out
 
+    def test_what_fails_the_clean_is_on_stderr_with_its_reason(self, capsys):
+        def action(name, cmd, **kw):
+            return dev_clean.Action(name, 0, [dev_clean.Step("retire it", cmd, Path("/"))], name=name, **kw)
+        freed, failed = dev_clean.apply([
+            action("fine", ["true"]),
+            action("refused", ["sh", "-c", "echo 'the checkout is old; nothing removed' >&2; exit 1"]),
+            action("changed", ["true"], guard=lambda: "somebody is in it"),
+            action("cache", ["false"], advisory=True)], True)
+        said = capsys.readouterr()
+        assert failed == 2
+        assert said.err.splitlines() == [
+            "    ✗ refused: retire it — the checkout is old; nothing removed",
+            "    — changed: skipped — somebody is in it (the plan's verdict no longer holds)"]
+        assert "✓ fine" in said.out and "✗ cache" in said.out
+
 
 def make_repo(root: Path) -> Path:
     """A real repository: main, a merged-and-clean worktree, a git-listed tree whose
