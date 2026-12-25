@@ -76,6 +76,18 @@ def test_an_address_is_shown_as_text_and_short(mails):
         assert "https://evil" not in part and "\u202e" not in part and "a" * 101 not in part and "\u2026" in part
 
 
+@pytest.mark.parametrize("typed, shown", [
+    ("www.evil.example/login@x.test", "www_evil.example_login@x.test"),
+    ("WWW.evil.example@x.test", "WWW_evil.example@x.test"),
+    ("https://evil.example/?a=1#b@x.test", "https___evil.example__a=1_b@x.test"),
+    ("anna.b+food@mail.example.com", "anna.b+food@mail.example.com"),
+])
+def test_an_address_holds_nothing_a_mail_client_would_link(typed, shown):
+    from fooddb import portal
+
+    assert portal._shown(typed) == shown
+
+
 def test_without_a_public_url_the_mail_names_the_path(monkeypatch, mails):
     from fooddb import accounts, portal
 

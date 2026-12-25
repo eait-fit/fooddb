@@ -6,6 +6,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import secrets
 from pathlib import Path
 from typing import Annotated
@@ -197,8 +198,10 @@ def revoke_key(key_id: int, account: dict = ACCOUNT):
 
 
 def _shown(address: str, limit: int = 100) -> str:
-    """An address somebody else typed, for a mail to us: printable, short, and with no URL a mail client would link."""
-    address = "".join(c if c.isprintable() else "?" for c in address).replace("://", ": //")
+    """An address somebody else typed, for a mail to us: printable, short, and with no URL a mail client would link.
+    Clients also link `www.x.y/z` with no scheme. The admin page shows the address as it was typed."""
+    address = "".join(c if c.isprintable() else "_" for c in address)
+    address = re.sub(r"(?i)[/\\:?#]|(?<=www)\.", "_", address)
     return address if len(address) <= limit else address[:limit - 1] + "\u2026"
 
 
