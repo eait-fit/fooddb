@@ -122,7 +122,8 @@ def login_form(request: Request):
 
 @router.post("/portal/login", dependencies=[CSRF_OK])
 def login(request: Request, email: Annotated[str, Form()] = ""):
-    """Same answer whether or not the address has an account. Limits per IP and per address stop only the mail."""
+    """Same answer whether or not the address has an account. Limits per IP and per address stop only the mail.
+    A failed send says so: every address gets a mail, so the failure tells nothing about an account."""
     ip = request.client.host if request.client else "unknown"
     if auth.hit(f"login-ip:{ip}", "hour")[0] > LOGINS_PER_IP_HOUR:
         return page(request, "portal_login.html", 429, sent=False, error="Too many sign-in requests. Try again later.")
@@ -139,6 +140,8 @@ def login(request: Request, email: Annotated[str, Form()] = ""):
                       "If you did not ask for it, ignore this mail.")
         except (httpx.HTTPError, RuntimeError):
             log.exception("sign-in mail failed")
+            return page(request, "portal_login.html", 503, sent=False, email=address,
+                        error="We could not send the mail. Try again in a few minutes.")
     return page(request, "portal_login.html", sent=True)
 
 

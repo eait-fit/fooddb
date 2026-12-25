@@ -533,18 +533,43 @@ def test_resend_backend_posts_to_the_resend_api(monkeypatch):
     assert kw["json"] == {"from": "fooddb <login@mail.test>", "to": ["to@example.com"], "subject": "Sign in", "text": "the body"}
 
 
-def test_a_mail_failure_gives_the_same_page_and_logs_no_link(monkeypatch, caplog):
+REFUSED = httpx.Response(422, text="provider detail", request=httpx.Request("POST", "https://api.resend.com/emails"))
+
+
+@pytest.mark.parametrize("failure", [
+    httpx.ConnectError("provider detail"), RuntimeError("provider detail"),
+    httpx.HTTPStatusError("provider detail", request=REFUSED.request, response=REFUSED)])
+def test_a_mail_failure_says_so_to_everyone_alike_and_logs_no_link(monkeypatch, caplog, outbox, failure):
     from fooddb import mail
 
+    c = web()
+    request_link(c, "known@example.com", outbox)
+
     def broken(to, subject, body):
-        raise httpx.ConnectError("down")
+        raise failure
 
     monkeypatch.setattr(mail, "send", broken)
-    monkeypatch.setenv("FOODDB__BACKEND__MAIL", "log")
     caplog.set_level(logging.INFO)
+    pages = []
+    for email in ("known@example.com", "stranger@example.com"):
+        r = c.post("/portal/login", data={"email": email, "csrf": csrf_of(c.get("/portal/login").text)})
+        assert r.status_code == 503 and "We could not send the mail. Try again in a few minutes." in r.text
+        assert "Check your inbox" not in r.text and "provider detail" not in r.text
+        assert f'value="{email}"' in r.text  # the form is back with the address in it
+        pages.append(r.text.replace(email, ""))
+    assert pages[0] == pages[1]
+    assert "sign-in mail failed" in caplog.text and "/portal/verify" not in caplog.text
+
+
+def test_over_the_address_limit_a_broken_mailer_changes_nothing(monkeypatch, outbox):
+    from fooddb import mail
+
     c = web()
-    r = c.post("/portal/login", data={"email": "m@example.com", "csrf": csrf_of(c.get("/portal/login").text)})
-    assert r.status_code == 200 and "/portal/verify" not in caplog.text
+    for _ in range(5):
+        request_link(c, "often@example.com", outbox)
+    monkeypatch.setattr(mail, "send", lambda *a: pytest.fail("over the limit no mail is sent"))
+    r = c.post("/portal/login", data={"email": "often@example.com", "csrf": csrf_of(c.get("/portal/login").text)})
+    assert r.status_code == 200 and "Check your inbox" in r.text
 
 
 def test_cli_accounts_list_grant_and_set_unlimited():
