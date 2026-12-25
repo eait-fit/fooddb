@@ -22,7 +22,7 @@ def send(to: str, subject: str, body: str) -> None:
         case "log":
             log.info("mail to %s: %s\n%s", to, subject, body)
         case "resend":
-            key = os.environ.get("FOODDB__BACKEND__RESEND_API_KEY")
+            key = os.environ.get("FOODDB__BACKEND__RESEND_API_KEY", "").strip()
             sender = os.environ.get("FOODDB__BACKEND__MAIL_FROM")
             if not key or not sender:
                 raise RuntimeError("set FOODDB__BACKEND__RESEND_API_KEY and FOODDB__BACKEND__MAIL_FROM")

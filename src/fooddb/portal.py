@@ -133,13 +133,15 @@ def login(request: Request, email: Annotated[str, Form()] = ""):
     if not mail.configured():
         raise HTTPException(503, "sign-in mail is not configured")
     link = f"{_base(request)}/portal/verify?token="
-    if auth.hit("login-email:" + hashlib.sha256(address.encode()).hexdigest(), "hour")[0] <= LOGINS_PER_EMAIL_HOUR:
+    bucket = "login-email:" + hashlib.sha256(address.encode()).hexdigest()
+    if auth.hit(bucket, "hour")[0] <= LOGINS_PER_EMAIL_HOUR:
         try:
             token = accounts.issue_login(accounts.ensure(address))
             mail.send(address, "Sign in to fooddb", f"Open this link to sign in. It works once, for {accounts.LOGIN_MINUTES} minutes.\n\n{link}{token}\n\n"
                       "If you did not ask for it, ignore this mail.")
         except (httpx.HTTPError, RuntimeError):
             log.exception("sign-in mail failed")
+            auth.unhit(bucket, "hour")  # else the sixth try of an outage would say "sent"
             return page(request, "portal_login.html", 503, sent=False, email=address,
                         error="We could not send the mail. Try again in a few minutes.")
     return page(request, "portal_login.html", sent=True)

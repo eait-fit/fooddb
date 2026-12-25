@@ -164,6 +164,14 @@ def hit(bucket: str, unit: str = "minute") -> tuple[int, int]:
         return _hit(conn, bucket, unit)
 
 
+def unhit(bucket: str, unit: str = "minute") -> None:
+    """Take back one hit of the current window: what it counted did not happen."""
+    assert unit in ("minute", "hour", "day")
+    with engine().begin() as conn:
+        conn.execute(text(f"update rate_limit set hits = hits - 1 where bucket = :b and hits > 0 "
+                          f"and window_start = date_trunc('{unit}', now(), 'UTC')"), {"b": bucket})
+
+
 def _hit(conn, bucket: str, unit: str = "minute") -> tuple[int, int]:
     assert unit in ("minute", "hour", "day")
     return conn.execute(text(f"""
