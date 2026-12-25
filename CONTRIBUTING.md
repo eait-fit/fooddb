@@ -29,6 +29,7 @@ Needs Docker and [uv](https://docs.astral.sh/uv/). `./dev install` installs what
 ./dev down
 ./dev clean          # what a clean removes: finished worktrees, their databases and caches;
                      # asks on a terminal, a dry run in a pipe; `--yes` applies
+./dev retire <path>  # one worktree, whole: its services, its databases, the tree
 ```
 
 `./dev` with no arguments lists every command. Each git worktree gets its own slot: the API port

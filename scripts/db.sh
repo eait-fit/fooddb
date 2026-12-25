@@ -8,6 +8,7 @@
 #   ./dev db psql [test]     psql into this worktree's dev (or test) database
 #   ./dev db reset [--yes]   drop and recreate this worktree's dev database, then migrate
 #   ./dev db drop [--yes]    drop this worktree's dev and test databases
+#                            (both refuse a database that is another worktree's)
 #   ./dev db ls              every fooddb database on the shared server, with its size
 #
 # ONE SERVER, MANY DATABASES. Every worktree uses the same container (fixed compose project
@@ -46,6 +47,10 @@ migrate() {
   FOODDB__BACKEND__DATABASE_URL=$url uv run fooddb migrate >/dev/null && echo "  migrated $(basename "$url")"
 }
 
+# The names came out of a file a hand can edit, and a drop is not undone: refuse any that is not
+# this worktree's own.
+own_names() { uv run --no-project python scripts/dev_env.py names-check "$@" || die 'nothing was dropped'; }
+
 confirm() {
   [ "${1:-}" = --yes ] && return 0
   printf 'This deletes %s. Type its name to confirm: ' "$2"
@@ -76,12 +81,16 @@ case "${1:-up}" in
     exec docker exec -it "$CONTAINER" psql -U fooddb -d "$db"
     ;;
   reset)
-    shift; server_up
+    shift
+    own_names "$FOODDB_DB_NAME"
+    server_up
     confirm "${1:-}" "$FOODDB_DB_NAME"
     drop_db "$FOODDB_DB_NAME"; create_db "$FOODDB_DB_NAME"; migrate
     ;;
   drop)
-    shift; server_up
+    shift
+    own_names "$FOODDB_DB_NAME" "$FOODDB_TEST_DB_NAME"
+    server_up
     confirm "${1:-}" "$FOODDB_DB_NAME"
     drop_db "$FOODDB_DB_NAME"; drop_db "$FOODDB_TEST_DB_NAME"
     ;;
