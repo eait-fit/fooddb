@@ -202,7 +202,11 @@ def revoke_key(key_id: int, account: dict = ACCOUNT):
 def _shown(address: str, limit: int = 100) -> str:
     """An address somebody else typed, for a mail to us: printable, short, and with no URL a mail client would link.
     Clients also link `www.x.y` and `x.com!`, so only what plain addresses are made of stays, and a cut address, which
-    lost its @, keeps no dot. The admin page shows the address as it was typed."""
+    lost its @, keeps no dot; nor does a name with letters outside ASCII, which some clients do not take for a mail
+    address. The admin page shows the address as it was typed."""
+    name, at, domain = address.partition("@")
+    if not name.isascii():
+        address = name.replace(".", "_") + at + domain
     address = re.sub(r"(?i)[^\w.+\-@]|(?<=www)\.", "_", address)
     return address if len(address) <= limit else address[:limit - 1].replace(".", "_") + "\u2026"
 

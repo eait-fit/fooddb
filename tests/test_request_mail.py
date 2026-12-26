@@ -82,11 +82,12 @@ def test_an_address_is_shown_as_text_and_short(mails):
 @pytest.mark.parametrize("typed, shown", [
     ("www.evil.example/login@x.test", "www_evil.example_login@x.test"),
     ("WWW.evil.example@x.test", "WWW_evil.example@x.test"),
-    ("https://evil.example/?a=1#b@x.test", "https___evil.example__a=1_b@x.test"),
+    ("https://evil.example/?a=1#b@x.test", "https___evil.example__a_1_b@x.test"),
     ("evil.example!a@x.test", "evil.example_a@x.test"),
-    ("www\uff0eevil.example'a@x.test", "www_evil.example_a@x.test"),
+    ("www\uff0eevil.example'a@x.test", "www_evil_example_a@x.test"),
     ("evil.example+" + "a" * 100 + "@x.test", "evil_example+" + "a" * 86 + "\u2026"),
     ("j\u00fcrgen_b@x.test", "j\u00fcrgen_b@x.test"),
+    ("\u00e9.evil.example@x.test", "\u00e9_evil_example@x.test"),
     ("anna.b+food@mail.example.com", "anna.b+food@mail.example.com"),
 ])
 def test_an_address_holds_nothing_a_mail_client_would_link(typed, shown):
