@@ -561,6 +561,76 @@ def test_a_mail_failure_says_so_to_everyone_alike_and_logs_no_link(monkeypatch, 
     assert "sign-in mail failed" in caplog.text and "/portal/verify" not in caplog.text
 
 
+def test_failed_mails_do_not_use_up_the_address_limit(monkeypatch, outbox):
+    from fooddb import mail
+
+    c = web()
+    ask = lambda: c.post("/portal/login", data={"email": "outage@example.com", "csrf": csrf_of(c.get("/portal/login").text)})
+    works = mail.send
+
+    def broken(to, subject, body):
+        raise httpx.ConnectError("down")
+
+    monkeypatch.setattr(mail, "send", broken)
+    assert [ask().status_code for _ in range(7)] == [503] * 7
+    monkeypatch.setattr(mail, "send", works)
+    assert [ask().status_code for _ in range(6)] == [200] * 6
+    assert len(outbox) == 5  # the limit still holds for mails that went out
+
+
+def test_a_lost_answer_still_counts_because_the_mail_may_be_out(monkeypatch, outbox):
+    from fooddb import mail
+
+    c, tries = web(), []
+
+    def slow(to, subject, body):
+        tries.append(to)
+        raise httpx.ReadTimeout("no answer")
+
+    monkeypatch.setattr(mail, "send", slow)
+    for _ in range(7):
+        c.post("/portal/login", data={"email": "slow@example.com", "csrf": csrf_of(c.get("/portal/login").text)})
+    assert len(tries) == 5
+    status = lambda code: httpx.HTTPStatusError("x", request=None, response=httpx.Response(code))
+    assert [mail.surely_not_sent(status(code)) for code in (401, 422, 500, 502, 504)] == [True, True, True, False, False]
+
+
+def test_a_hit_is_taken_back_only_from_its_own_window():
+    from datetime import timedelta
+
+    from fooddb import auth
+
+    _, _, window = auth.hit("own-window", "hour")
+    auth.hit("own-window", "hour")
+    auth.unhit("own-window", window - timedelta(hours=1))  # a send of the last hour that failed in this one
+    assert auth.hit("own-window", "hour")[0] == 3
+    for _ in range(9):
+        auth.unhit("own-window", window)
+    assert auth.hit("own-window", "hour")[0] == 1  # never below zero
+
+
+def test_a_broken_key_is_named_and_never_shown(monkeypatch):
+    from fooddb import mail
+
+    monkeypatch.setenv("FOODDB__BACKEND__RESEND_API_KEY", "fake-resend\nkey")
+    monkeypatch.setenv("FOODDB__BACKEND__MAIL_FROM", "fooddb <login@mail.test>")
+    with pytest.raises(RuntimeError, match="RESEND_API_KEY") as e:
+        mail.send("to@example.com", "s", "b")
+    assert "fake-resend" not in str(e.value)
+
+
+def test_a_key_with_white_space_around_it_is_sent_clean(monkeypatch):
+    from fooddb import mail
+
+    seen = []
+    monkeypatch.setenv("FOODDB__BACKEND__RESEND_API_KEY", " fake-resend-key\n")
+    monkeypatch.setenv("FOODDB__BACKEND__MAIL_FROM", "fooddb <login@mail.test>")
+    monkeypatch.setattr("fooddb.mail.httpx.post", lambda url, **kw: seen.append(kw["headers"]["Authorization"]) or httpx.Response(
+        200, json={}, request=httpx.Request("POST", url)))
+    mail.send("to@example.com", "s", "b")
+    assert seen == ["Bearer fake-resend-key"]
+
+
 def test_over_the_address_limit_a_broken_mailer_changes_nothing(monkeypatch, outbox):
     from fooddb import mail
 

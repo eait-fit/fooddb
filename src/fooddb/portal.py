@@ -6,6 +6,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import secrets
 from pathlib import Path
 from typing import Annotated
@@ -133,13 +134,17 @@ def login(request: Request, email: Annotated[str, Form()] = ""):
     if not mail.configured():
         raise HTTPException(503, "sign-in mail is not configured")
     link = f"{_base(request)}/portal/verify?token="
-    if auth.hit("login-email:" + hashlib.sha256(address.encode()).hexdigest(), "hour")[0] <= LOGINS_PER_EMAIL_HOUR:
+    bucket = "login-email:" + hashlib.sha256(address.encode()).hexdigest()
+    hits, _, hour = auth.hit(bucket, "hour")
+    if hits <= LOGINS_PER_EMAIL_HOUR:
         try:
             token = accounts.issue_login(accounts.ensure(address))
             mail.send(address, "Sign in to fooddb", f"Open this link to sign in. It works once, for {accounts.LOGIN_MINUTES} minutes.\n\n{link}{token}\n\n"
                       "If you did not ask for it, ignore this mail.")
-        except (httpx.HTTPError, RuntimeError):
+        except (httpx.HTTPError, RuntimeError) as e:
             log.exception("sign-in mail failed")
+            if mail.surely_not_sent(e):  # else the sixth try in a row of an outage would say "sent"
+                auth.unhit(bucket, hour)
             return page(request, "portal_login.html", 503, sent=False, email=address,
                         error="We could not send the mail. Try again in a few minutes.")
     return page(request, "portal_login.html", sent=True)
@@ -195,9 +200,15 @@ def revoke_key(key_id: int, account: dict = ACCOUNT):
 
 
 def _shown(address: str, limit: int = 100) -> str:
-    """An address somebody else typed, for a mail to us: printable, short, and with no URL a mail client would link."""
-    address = "".join(c if c.isprintable() else "?" for c in address).replace("://", ": //")
-    return address if len(address) <= limit else address[:limit - 1] + "\u2026"
+    """An address somebody else typed, for a mail to us: printable, short, and with no URL a mail client would link.
+    Clients also link `www.x.y` and `x.com!`, so only what plain addresses are made of stays, and a cut address, which
+    lost its @, keeps no dot; nor does a name with letters outside ASCII, which some clients do not take for a mail
+    address. The admin page shows the address as it was typed."""
+    name, at, domain = address.partition("@")
+    if not name.isascii():
+        address = name.replace(".", "_") + at + domain
+    address = re.sub(r"(?i)[^\w.+\-@]|(?<=www)\.", "_", address)
+    return address if len(address) <= limit else address[:limit - 1].replace(".", "_") + "\u2026"
 
 
 def _request_mail(request_id: int) -> tuple[str, str | None]:
