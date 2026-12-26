@@ -7,6 +7,7 @@ import hmac
 import os
 import secrets
 from dataclasses import dataclass
+from datetime import datetime
 
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy import text
@@ -158,28 +159,27 @@ def authorize(caller: Caller, scope: str) -> None:
         _count(caller, charge=scope == "read")
 
 
-def hit(bucket: str, unit: str = "minute") -> tuple[int, int]:
-    """Count one hit in a fixed minute, hour or day window, shared by every API replica: (hits, seconds left)."""
+def hit(bucket: str, unit: str = "minute") -> tuple[int, int, datetime]:
+    """Count one hit in a fixed minute, hour or day window, shared by every API replica: (hits, seconds left, window)."""
     with engine().begin() as conn:
         return _hit(conn, bucket, unit)
 
 
-def unhit(bucket: str, unit: str = "minute") -> None:
-    """Take back one hit of the current window: what it counted did not happen."""
-    assert unit in ("minute", "hour", "day")
+def unhit(bucket: str, window: datetime) -> None:
+    """Take back one hit of the window `hit` answered: what it counted did not happen. A later window is not touched."""
     with engine().begin() as conn:
-        conn.execute(text(f"update rate_limit set hits = hits - 1 where bucket = :b and hits > 0 "
-                          f"and window_start = date_trunc('{unit}', now(), 'UTC')"), {"b": bucket})
+        conn.execute(text("update rate_limit set hits = hits - 1 where bucket = :b and hits > 0 and window_start = :w"),
+                     {"b": bucket, "w": window})
 
 
-def _hit(conn, bucket: str, unit: str = "minute") -> tuple[int, int]:
+def _hit(conn, bucket: str, unit: str = "minute") -> tuple[int, int, datetime]:
     assert unit in ("minute", "hour", "day")
     return conn.execute(text(f"""
         insert into rate_limit (bucket, window_start, hits) values (:b, date_trunc('{unit}', now(), 'UTC'), 1)
         on conflict (bucket) do update set
             hits = case when excluded.window_start <= rate_limit.window_start then rate_limit.hits + 1 else 1 end,
             window_start = greatest(rate_limit.window_start, excluded.window_start)
-        returning hits, ceil(extract(epoch from window_start + interval '1 {unit}' - now()))::int
+        returning hits, ceil(extract(epoch from window_start + interval '1 {unit}' - now()))::int, window_start
     """), {"b": bucket}).one()
 
 
@@ -205,11 +205,11 @@ def _count(caller: Caller, charge: bool = False) -> None:
     request (429 or 402) costs no credit."""
     paid, day_hits, day_retry = True, 0, 0
     with engine().begin() as conn:
-        hits, retry_after = _hit(conn, caller.bucket)
+        hits, retry_after, _ = _hit(conn, caller.bucket)
         if caller.day_limit is not None and hits <= caller.limit:
             # Account-scoped: a revoked day-limited key keeps its share of the account's day.
             bucket = f"day:account:{caller.account_id}" if caller.account_id is not None else f"day:{caller.bucket}"
-            day_hits, day_retry = _hit(conn, bucket, "day")
+            day_hits, day_retry, _ = _hit(conn, bucket, "day")
         within = hits <= caller.limit and (caller.day_limit is None or day_hits <= caller.day_limit)
         if charge and caller.account_id is not None and within:
             paid = conn.execute(_USED if caller.unlimited or caller.day_limit is not None else _CHARGE,

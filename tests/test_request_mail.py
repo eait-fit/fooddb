@@ -71,7 +71,10 @@ def test_a_repeat_says_what_was_decided_and_which_keys_there_are(mails):
 def test_an_address_is_shown_as_text_and_short(mails):
     evil = '<b>"x"</b>https://evil.test/\u202e' + "a" * 200 + "@example.com"
     _, body, page = ask(evil, mails)
-    assert "<b>" not in page and "&lt;b&gt;" in page
+    card = admin().get(f"{PAGE}?request={requests()[0]['id']}").text
+    for shown in (page, card):
+        assert "<b>" not in shown and '"x"' not in shown
+    assert "&lt;b&gt;" in card and "&lt;b&gt;" not in page
     for part in (body, words(page)):
         assert "https://evil" not in part and "\u202e" not in part and "a" * 101 not in part and "\u2026" in part
 
@@ -80,6 +83,10 @@ def test_an_address_is_shown_as_text_and_short(mails):
     ("www.evil.example/login@x.test", "www_evil.example_login@x.test"),
     ("WWW.evil.example@x.test", "WWW_evil.example@x.test"),
     ("https://evil.example/?a=1#b@x.test", "https___evil.example__a=1_b@x.test"),
+    ("evil.example!a@x.test", "evil.example_a@x.test"),
+    ("www\uff0eevil.example'a@x.test", "www_evil.example_a@x.test"),
+    ("evil.example+" + "a" * 100 + "@x.test", "evil_example+" + "a" * 86 + "\u2026"),
+    ("j\u00fcrgen_b@x.test", "j\u00fcrgen_b@x.test"),
     ("anna.b+food@mail.example.com", "anna.b+food@mail.example.com"),
 ])
 def test_an_address_holds_nothing_a_mail_client_would_link(typed, shown):

@@ -135,14 +135,16 @@ def login(request: Request, email: Annotated[str, Form()] = ""):
         raise HTTPException(503, "sign-in mail is not configured")
     link = f"{_base(request)}/portal/verify?token="
     bucket = "login-email:" + hashlib.sha256(address.encode()).hexdigest()
-    if auth.hit(bucket, "hour")[0] <= LOGINS_PER_EMAIL_HOUR:
+    hits, _, hour = auth.hit(bucket, "hour")
+    if hits <= LOGINS_PER_EMAIL_HOUR:
         try:
             token = accounts.issue_login(accounts.ensure(address))
             mail.send(address, "Sign in to fooddb", f"Open this link to sign in. It works once, for {accounts.LOGIN_MINUTES} minutes.\n\n{link}{token}\n\n"
                       "If you did not ask for it, ignore this mail.")
-        except (httpx.HTTPError, RuntimeError):
+        except (httpx.HTTPError, RuntimeError) as e:
             log.exception("sign-in mail failed")
-            auth.unhit(bucket, "hour")  # else the sixth try of an outage would say "sent"
+            if mail.surely_not_sent(e):  # else the sixth try in a row of an outage would say "sent"
+                auth.unhit(bucket, hour)
             return page(request, "portal_login.html", 503, sent=False, email=address,
                         error="We could not send the mail. Try again in a few minutes.")
     return page(request, "portal_login.html", sent=True)
@@ -199,10 +201,10 @@ def revoke_key(key_id: int, account: dict = ACCOUNT):
 
 def _shown(address: str, limit: int = 100) -> str:
     """An address somebody else typed, for a mail to us: printable, short, and with no URL a mail client would link.
-    Clients also link `www.x.y/z` with no scheme. The admin page shows the address as it was typed."""
-    address = "".join(c if c.isprintable() else "_" for c in address)
-    address = re.sub(r"(?i)[/\\:?#]|(?<=www)\.", "_", address)
-    return address if len(address) <= limit else address[:limit - 1] + "\u2026"
+    Clients also link `www.x.y` and `x.com!`, so only what plain addresses are made of stays, and a cut address, which
+    lost its @, keeps no dot. The admin page shows the address as it was typed."""
+    address = re.sub(r"(?i)[^\w.+\-@]|(?<=www)\.", "_", address)
+    return address if len(address) <= limit else address[:limit - 1].replace(".", "_") + "\u2026"
 
 
 def _request_mail(request_id: int) -> tuple[str, str | None]:
