@@ -57,10 +57,23 @@ def test_recipe_computes_per_100g_from_ingredient_rows_with_yield_applied():
               "frida:3": {"ENERC_KCAL": 50.0, "PROCNT": 5.0, "CHOAVL": 4.0, "SUGAR": 4.0}}
     # 400 g raw cook down to 200 g: every value doubles from the raw-weighted mean.
     found, dropped = recipes.compute(stew(), values)
+    assert found.pop("ENERC_KJ") == pytest.approx(225 * 4.184, rel=1e-4)  # no ingredient states kJ
     assert found == {"ENERC_KCAL": pytest.approx(225), "PROCNT": pytest.approx(22.5),
                      "CHOAVL": pytest.approx(22)}
     # FIBTG (50 % of the mass states it) and SUGAR (25 %) fall under the coverage floor.
     assert set(dropped) == {"FIBTG", "SUGAR"}
+
+
+def test_an_ingredient_without_kj_still_adds_its_energy():
+    from fooddb import recipes
+
+    stated = {"ENERC_KCAL": 100.0, "ENERC_KJ": 420.0}
+    # frida:3 is a quarter of the mix; its kJ comes from its kcal, the stated ones stay as stated.
+    found, _ = recipes.compute(stew(), {"fdc:1": stated, "cofid:2": stated, "frida:3": {"ENERC_KCAL": 300.0}})
+    share = {i.record: i.grams for i in stew().ingredients}
+    raw = sum(share.values())
+    want = (420 * (raw - share["frida:3"]) + 300 * 4.184 * share["frida:3"]) / (raw * stew().cooked_yield)
+    assert found["ENERC_KJ"] == pytest.approx(want, rel=1e-4)
 
 
 def test_a_recipe_builds_two_pending_records_on_one_product_and_is_invisible(registered):
