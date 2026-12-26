@@ -154,7 +154,10 @@ def recipes(take_back: str = typer.Option(None, help="slug: return the values th
     from fooddb import recipes as r
 
     if take_back:
-        typer.echo(f"{take_back}: {r.take_back(take_back)} values back in the review queue, out of service from the next snapshot")
+        if not (n := r.take_back(take_back)):
+            typer.echo(f"{take_back}: nothing taken back; no such dish, or no value it got from the checks alone", err=True)
+            raise typer.Exit(1)
+        typer.echo(f"{take_back}: {n} values back in the review queue, out of service from the next snapshot")
         return
     typer.echo(r.report())
 

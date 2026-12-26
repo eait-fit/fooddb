@@ -1449,11 +1449,13 @@ def build(recipes: tuple[Recipe, ...] = RECIPES) -> dict:
 
 
 # Records a person has in hand: the newest value of some nutrient waits for review or was rejected. The build's own
-# sweep rejects only superseded values, never the newest, and those of a retired recipe: brought back, it waits.
+# sweep rejects only superseded values, never the newest, and those of a retired recipe: brought back, it waits. The nulls
+# that withdraw a retired recipe are nobody's decision and must not hide one: they are looked past.
 IN_HAND_SQL = """
 select distinct food_id
 from (select distinct on (food_id, nutrient) food_id, status
       from observation where food_id like 'recipe:%'
+        and not (status = 'accepted' and review_note is not distinct from 'recipe retired')
       order by food_id, nutrient, observed_at desc, id desc) newest
 where status <> 'accepted'
 """

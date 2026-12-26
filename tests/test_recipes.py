@@ -383,3 +383,36 @@ def test_a_retired_recipe_that_comes_back_waits_whole(registered, monkeypatch):
     sound_ingredients("s2", datetime(2026, 6, 1, tzinfo=UTC), NA=160.0)
     recipes.build([registered])
     assert not [r for r in observation_rows("recipe:test-stew") if r["status"] == "accepted"] and served() is None
+
+
+@pytest.mark.parametrize("decision", [None, "reject"])
+def test_retirement_does_not_hide_what_a_person_has_in_hand(registered, monkeypatch, decision):
+    from datetime import UTC, datetime
+
+    from fooddb import recipes, review
+
+    sound_ingredients()
+    recipes.build([registered])
+    assert served("NA") == 300
+    sound_ingredients("s2", datetime(2026, 6, 1, tzinfo=UTC), NA=5.0)  # the salt is lost: the change waits
+    recipes.build([registered])
+    for i in pending_ids("recipe:test-stew") + pending_ids("recipe:test-stew.ru") if decision else []:
+        review.decide(i, decision, "tester")
+    with_it = recipes.RECIPES
+    monkeypatch.setattr(recipes, "RECIPES", ())
+    recipes.build(())  # withdraws the served values with nulls newer than the change
+    assert served() is None
+    monkeypatch.setattr(recipes, "RECIPES", with_it)
+    sound_ingredients("s3", datetime(2026, 6, 2, tzinfo=UTC), NA=160.0)  # and now the dish would pass
+    recipes.build([registered])
+    assert served() is None and served("NA") is None
+    assert len(pending_ids("recipe:test-stew")) == len(SOUND)
+
+
+def test_take_back_says_when_there_was_nothing_to_take_back(registered):
+    from typer.testing import CliRunner
+
+    from fooddb.cli import app
+
+    r = CliRunner().invoke(app, ["recipes", "--take-back", "no-such-dish"])
+    assert r.exit_code == 1 and "nothing taken back" in r.output
