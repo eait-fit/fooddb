@@ -4,15 +4,17 @@ Each recipe names the ingredient records of the composition tables (fdc, bls, ci
 with their grams in the raw mix, a cooked yield (the cooked dish's weight divided by the raw mix;
 a water-loss factor below 1, a gain above) and the citation of its formulation. `compute` weighs
 each ingredient's newest accepted per-100 g values into the cooked dish's; `build` stores them
-through the normal ingest path with `review_all`, so every value waits in the review queue and a
-recipe stays invisible until a person accepts it once. The same build sweeps after itself: a
+through the normal ingest path. A dish that passes every check (`problems`) serves at once, signed
+`fooddb:recipes`; `take_back` returns it to the queue. Any other dish waits in the review queue as a
+whole, and so does one with values still in the queue or rejected by a person: a dish never serves
+half reviewed. The same build sweeps after itself: a
 record's older pending rows are rejected once a newer observation of the nutrient exists, and a
 record whose slug left RECIPES is retired — queue rejected, served nutrients withdrawn — so nothing
 stays pending or orphaned.
 
 One recipe makes two records on one product (`ingest.Record.group`): `recipe:<slug>` with the
 English name the eait matcher keys on, `recipe:<slug>.ru` with the Russian one. Both hold the same
-computed values, so the Russian record is invisible too until it is reviewed.
+computed values and are decided together.
 
 Carbohydrate is normalised to CHOAVL: an ingredient that only states CHOCDF (by difference, fibre
 inside) and FIBTG gives CHOAVL = CHOCDF − FIBTG, so a recipe can mix US and EU sources. FDC records state
@@ -32,14 +34,18 @@ from datetime import UTC, datetime
 from loguru import logger
 from sqlalchemy import text
 
-from fooddb import ingest
+from fooddb import checks, ingest, review
 from fooddb.db import engine
 
 SOURCE = "recipe"
 REVIEWER = "fooddb:recipes"  # the by-line the build's own sweep writes on the rows it decides
+PASSED = "passed the recipe checks"
 MIN_COVERAGE = 0.9  # a nutrient is computed when ingredients with a stated value make ≥90 % of the raw mix
 OUTLIER_FLAG = "recipe-kcal-outside-band"
 KJ_PER_KCAL = 4.184
+KJ_TOLERANCE = 0.02  # labels and tables sum kJ with 17/37/17 and kcal with 4/9/4: that alone is up to 1.8 %
+SODIUM = (120, 1200)  # mg/100 g of a salted dish; under 120 a food may be called "low sodium" (EU 1924/2006)
+STATED = ("ENERC_KCAL", "ENERC_KJ", "PROCNT", "FAT", "CHOAVL", "NA")  # a dish without one of them waits
 # Computed values keep ~6 significant digits: that is far beyond what a formulation justifies, and a value
 # that survives the wire to `numeric` unchanged is what the ingest diff compares against — anything longer
 # arrives rounded to 15 digits and every rebuild would store a "new" value that waits for review again.
@@ -62,6 +68,7 @@ class Recipe:
     cooked_yield: float = 1.0  # cooked weight ÷ raw mix
     kcal_band: tuple[float, float] | None = None  # plausible kcal/100 g; outside it the dish is flagged
     serving_g: float | None = None
+    salted: bool = True  # False: a sweet, a drink or plain dairy, where next to no sodium is right
 
 
 I = Ingredient
@@ -134,7 +141,7 @@ RECIPES: tuple[Recipe, ...] = (
            "fooddb editorial: fermented mare's milk, modelled as mare's milk — fermentation moves part of the "
            "lactose to lactic acid and ~1–2 % alcohol that the model does not add; mass is nearly unchanged",
            (I("ciqual:19225", 1000),),
-           cooked_yield=0.98, kcal_band=(30, 70), serving_g=250),
+           cooked_yield=0.98, kcal_band=(30, 70), serving_g=250, salted=False),
     Recipe("ayran", "Ayran", "Айран",
            "fooddb editorial: yogurt beaten with water and salt, ~3:2",
            (I("ciqual:19593", 600), I("ciqual:18066", 400), I("ciqual:11017", 4)),
@@ -178,7 +185,7 @@ RECIPES: tuple[Recipe, ...] = (
            "+ 200 g quark 40 % pressed to 71 % of the raw weight lands on 9 % fat tvorog (GOST 31453): "
            "≈ P 16.8, F 9.0, C 4.1, ~169 kcal",
            (I("bls:M713300", 800), I("bls:M713500", 200)),
-           cooked_yield=0.71, kcal_band=(140, 200), serving_g=200),
+           cooked_yield=0.71, kcal_band=(140, 200), serving_g=200, salted=False),
     Recipe("chebureki", "Chebureki", "Чебуреки",
            "fooddb editorial: deep-fried meat pasties — unleavened dough around minced lamb with onion, fried "
            "in sunflower oil",
@@ -504,12 +511,12 @@ RECIPES: tuple[Recipe, ...] = (
  Recipe("toplenoe-moloko", "Baked milk (toplenoe moloko)", "Топлёное молоко",
         "fooddb editorial: milk held just below simmer until it creams — ~5 % of the water leaves",
         (I("bls:M111300", 1000),),
-        cooked_yield=0.95, kcal_band=(60, 70), serving_g=250),
+        cooked_yield=0.95, kcal_band=(60, 70), serving_g=250, salted=False),
  Recipe("ryazhenka", "Ryazhenka", "Ряженка",
         "fooddb editorial: baked milk soured — modelled as milk fermented and set; fermentation "
         "moves lactose to lactic acid, mass nearly unchanged",
         (I("bls:M111300", 1000),),
-        cooked_yield=0.98, kcal_band=(50, 70), serving_g=250),
+        cooked_yield=0.98, kcal_band=(50, 70), serving_g=250, salted=False),
  Recipe("syrok-glazirovanny", "Glazed curd cheese bar", "Сырок глазированный",
         "fooddb editorial: sweetened pressed curd with butter, coated in chocolate glaze — "
         "tvorog mixed with sugar and butter, dipped in dark chocolate",
@@ -520,17 +527,17 @@ RECIPES: tuple[Recipe, ...] = (
         "fooddb editorial: Kazakh sweet dried curd — quark boiled so it curdles, pressed and dried "
         "to ~45 % of the raw weight; softer and sweeter than kurt",
         (I("bls:M713500", 1000), I("bls:S111000", 40)),
-        cooked_yield=0.45, kcal_band=(300, 430), serving_g=50),
+        cooked_yield=0.45, kcal_band=(300, 430), serving_g=50, salted=False),
  Recipe("kvass", "Kvass", "Квас",
         "fooddb editorial: rye bread fermented with water, sugar and yeast — the mash is strained, "
         "so only the liquid serves; fermentation burns part of the sugar and the bread solids leave",
         (I("bls:B221000", 120), I("ciqual:18066", 1000), I("bls:S111000", 40), I("bls:R459000", 3)),
-        cooked_yield=0.9, kcal_band=(20, 45), serving_g=250),
+        cooked_yield=0.9, kcal_band=(20, 45), serving_g=250, salted=False),
  Recipe("kompot", "Kompot", "Компот",
         "fooddb editorial: fruit drink — apples and sour cherries simmered with sugar; the fruit is "
         "left in, ~5 % evaporates",
         (I("bls:F110100", 200), I("bls:F212100", 150), I("bls:S111000", 80), I("ciqual:18066", 1000)),
-        cooked_yield=0.98, kcal_band=(30, 60), serving_g=250),
+        cooked_yield=0.98, kcal_band=(30, 60), serving_g=250, salted=False),
  Recipe("medovik", "Medovik (honey layer cake)", "Медовик",
         "fooddb editorial: honey layers (honey, sugar, butter, egg, flour) sandwiched with sour-"
         "cream cream; baking dries ~15 %, the cream adds back",
@@ -545,7 +552,7 @@ RECIPES: tuple[Recipe, ...] = (
         "fooddb editorial: whipped egg whites beaten with hot sugar syrup to a cream — nothing "
         "cooked, the syrup dries in",
         (I("bls:E113100", 200), I("bls:S111000", 300)),
-        cooked_yield=1.0, kcal_band=(230, 300), serving_g=40),
+        cooked_yield=1.0, kcal_band=(230, 300), serving_g=40, salted=False),
  Recipe("zhent", "Zhent", "Жент",
         "fooddb editorial: Kazakh millet sweet — roasted millet ground with butter, sugar and "
         "pressed curd, set cold",
@@ -921,27 +928,27 @@ RECIPES: tuple[Recipe, ...] = (
         "fooddb editorial: rice simmered in milk until thick, with sugar and cardamom — the milk "
         "reduces ~25 %",
         (I("bls:C352000", 60), I("bls:M111300", 500), I("bls:S111000", 60), I("ciqual:11075", 2)),
-        cooked_yield=0.75, kcal_band=(120, 170), serving_g=150),
+        cooked_yield=0.75, kcal_band=(120, 170), serving_g=150, salted=False),
  Recipe("jalebi", "Jalebi", "Джалеби",
         "fooddb editorial: fermented flour-yogurt batter fried in spirals, soaked in sugar syrup — "
         "water out, syrup and oil in",
         (I("bls:C214200", 100), I("ciqual:19593", 80), I("bls:S111000", 150), I("ciqual:18066", 100),
          I("bls:Q320000", 40)),
-        cooked_yield=0.9, kcal_band=(300, 420), serving_g=80),
+        cooked_yield=0.9, kcal_band=(300, 420), serving_g=80, salted=False),
  Recipe("mango-sticky-rice", "Mango sticky rice", "Клейкий рис с манго",
         "fooddb editorial: steamed glutinous rice under sweetened coconut milk with fresh mango",
         (I("fdc:169711", 200), I("bls:H154000", 120), I("bls:S111000", 25), I("bls:F516100", 120),
          I("ciqual:11017", 1)),
-        cooked_yield=1.0, kcal_band=(120, 190), serving_g=200),
+        cooked_yield=1.0, kcal_band=(120, 190), serving_g=200, salted=False),
  Recipe("masala-chai", "Masala chai", "Масала-чай",
         "fooddb editorial: black tea simmered with milk, sugar, ginger and spices",
         (I("bls:N630000", 400), I("bls:M111300", 200), I("bls:S111000", 30), I("bls:R211200", 5),
          I("ciqual:11075", 2), I("ciqual:11052", 1)),
-        cooked_yield=0.95, kcal_band=(35, 60), serving_g=250),
+        cooked_yield=0.95, kcal_band=(35, 60), serving_g=250, salted=False),
  Recipe("mango-lassi", "Mango lassi", "Манго-ласси",
         "fooddb editorial: mango blended with yogurt, milk and a little sugar",
         (I("bls:F516100", 200), I("ciqual:19593", 300), I("bls:M111300", 100), I("bls:S111000", 20)),
-        cooked_yield=1.0, kcal_band=(60, 100), serving_g=250),
+        cooked_yield=1.0, kcal_band=(60, 100), serving_g=250, salted=False),
  Recipe("dal-makhani", "Dal makhani", "Дал макхани",
         "fooddb editorial: black urad and kidney beans simmered with butter, cream and tomato — "
         "no urad record states carbohydrate, boiled mung stands in for the urad",
@@ -1000,7 +1007,7 @@ RECIPES: tuple[Recipe, ...] = (
  Recipe("chili-oil", "Chili oil", "Чили-масло",
         "fooddb editorial: dried chili steeped in hot sunflower oil and left in it",
         (I("bls:Q320000", 250), I("ciqual:11088", 30)),
-        cooked_yield=1.0, kcal_band=(750, 900), serving_g=10),
+        cooked_yield=1.0, kcal_band=(750, 900), serving_g=10, salted=False),
  Recipe("chimichurri", "Chimichurri", "Чимичурри",
         "fooddb editorial: parsley, garlic, oregano and chili in oil and vinegar; mixed cold",
         (I("bls:G250100", 60), I("bls:G490100", 20), I("ciqual:11035", 5), I("ciqual:11088", 3),
@@ -1035,7 +1042,7 @@ RECIPES: tuple[Recipe, ...] = (
  Recipe("halva", "Halva, sesame", "Халва",
         "fooddb editorial: sesame halva — tahini beaten with hot sugar syrup; the syrup dries in",
         (I("bls:Q901000", 400), I("bls:S111000", 250), I("ciqual:18066", 60)),
-        cooked_yield=0.95, kcal_band=(450, 570), serving_g=40),
+        cooked_yield=0.95, kcal_band=(450, 570), serving_g=40, salted=False),
  Recipe("lavash", "Lavash", "Лаваш",
         "fooddb editorial: thin flatbread — flour, water, salt, a little yeast; baking loses ~15 %",
         (I("bls:C214200", 300), I("ciqual:18066", 180), I("bls:R459000", 4), I("ciqual:11017", 5)),
@@ -1270,7 +1277,7 @@ RECIPES: tuple[Recipe, ...] = (
         "fooddb editorial: ewe's-milk junket — milk set with rennet; modelled as whole milk, "
         "nothing is lost",
         (I("bls:M111300", 1000), I("bls:S111000", 15)),
-        cooked_yield=1.0, kcal_band=(65, 85), serving_g=125),
+        cooked_yield=1.0, kcal_band=(65, 85), serving_g=125, salted=False),
  Recipe("ensaimada", "Ensaimada", "Энсаймада",
         "fooddb editorial: the Mallorcan lard pastry — a sugared, egged yeast dough worked with "
         "lard, baked; ~15 % lost",
@@ -1281,17 +1288,17 @@ RECIPES: tuple[Recipe, ...] = (
         "fooddb editorial: quince cooked down with its weight in sugar to a sliceable paste; ~40 % "
         "evaporates",
         (I("bls:F140100", 500), I("bls:S111000", 400), I("bls:F601600", 10)),
-        cooked_yield=0.6, kcal_band=(280, 360), serving_g=30),
+        cooked_yield=0.6, kcal_band=(280, 360), serving_g=30, salted=False),
  Recipe("turron", "Turrón de Jijona (soft almond nougat)", "Туррон де Хихона",
         "fooddb editorial: ground almonds worked into cooked honey-sugar with egg white; the paste "
         "sets, nothing is lost",
         (I("fdc:170567", 350), I("bls:S121000", 250), I("bls:S111000", 150), I("bls:E113100", 40)),
-        cooked_yield=0.97, kcal_band=(430, 550), serving_g=40),
+        cooked_yield=0.97, kcal_band=(430, 550), serving_g=40, salted=False),
  Recipe("polvorones", "Polvorones", "Польворонес",
         "fooddb editorial: the crumbly shortbread — flour, lard, sugar and ground almonds, baked; "
         "~10 % lost",
         (I("bls:C214200", 250), I("bls:Q860000", 120), I("bls:S111000", 80), I("bls:H120400", 60)),
-        cooked_yield=0.9, kcal_band=(480, 600), serving_g=40),
+        cooked_yield=0.9, kcal_band=(480, 600), serving_g=40, salted=False),
  Recipe("pestinos", "Pestiños", "Пестиньос",
         "fooddb editorial: anise-sesame dough fried and glazed with honey; ~10 % out, oil and "
         "honey in",
@@ -1301,7 +1308,7 @@ RECIPES: tuple[Recipe, ...] = (
  Recipe("tinto-verano", "Tinto de verano", "Тинто де верано",
         "fooddb editorial: red wine lengthened with carbonated lemonade, half and half",
         (I("bls:P253000", 120), I("bls:N310400", 120)),
-        cooked_yield=1.0, kcal_band=(40, 70), serving_g=250),
+        cooked_yield=1.0, kcal_band=(40, 70), serving_g=250, salted=False),
 
  Recipe("ramen", "Ramen, shoyu", "Рамен с соевым соусом",
         "fooddb editorial: egg noodles in a hot broth with pork, a soft egg and soy — the noodles "
@@ -1366,6 +1373,23 @@ def compute(recipe: Recipe, values: dict[str, dict[str, float]]) -> tuple[dict[s
     return found, dropped
 
 
+def problems(recipe: Recipe, found: dict[str, float]) -> list[str]:
+    """What keeps a computed dish from serving without a person, as flags; empty when every check passes."""
+    out = []
+    kcal, kj, na = found.get("ENERC_KCAL", 0), found.get("ENERC_KJ"), found.get("NA")
+    if not recipe.kcal_band:
+        out.append("recipe-no-kcal-band")
+    elif not recipe.kcal_band[0] <= kcal <= recipe.kcal_band[1]:
+        out.append(OUTLIER_FLAG)
+    if any(n not in found for n in STATED):
+        out.append("recipe-value-missing")
+    if kj is not None and abs(kj - kcal * KJ_PER_KCAL) > KJ_TOLERANCE * kcal * KJ_PER_KCAL:
+        out.append("recipe-kj-off-kcal")
+    if na is not None and (na > SODIUM[1] or recipe.salted and na < SODIUM[0]):
+        out.append("recipe-sodium-outside-range")
+    return out
+
+
 def ingredient_sources(record_id: str) -> set[str]:
     """The sources a recipe record's values are computed from (e.g. {"fdc", "bls"})."""
     slug = record_id.removeprefix("recipe:").removesuffix(".ru")
@@ -1383,8 +1407,8 @@ order by food_id, nutrient, observed_at desc, id desc
 
 
 def build(recipes: tuple[Recipe, ...] = RECIPES) -> dict:
-    """Recompute the recipes from their ingredients' current accepted values and ingest what changed.
-    Every computed value is pending, so a new or changed recipe is reviewed once before it serves."""
+    """Recompute the recipes from their ingredients' current accepted values and ingest what changed. The changed
+    values of a dish serve when it passes every check and nobody has it in hand; else all of them are pending."""
     ids = sorted({i.record for r in recipes for i in r.ingredients})
     with engine().connect() as conn:
         meta = {r["id"]: r for r in conn.execute(
@@ -1393,6 +1417,8 @@ def build(recipes: tuple[Recipe, ...] = RECIPES) -> dict:
         for row in conn.execute(text(VALUES_SQL), {"ids": ids}).mappings():
             if row["value"] is not None:
                 values.setdefault(row["food_id"], {})[row["nutrient"]] = row["value"]
+        in_hand = {i.removeprefix("recipe:").removesuffix(".ru")
+                   for i in conn.execute(text(IN_HAND_SQL)).scalars()}
     at = datetime.now(UTC)
     records = []
     uncomputable = {}
@@ -1407,12 +1433,14 @@ def build(recipes: tuple[Recipe, ...] = RECIPES) -> dict:
         licence = max((meta[i.record]["licence"] for i in r.ingredients),
                       key=lambda lic: _rank(lic))
         found, _dropped = compute(r, values)
-        flags = [OUTLIER_FLAG] if r.kcal_band and not r.kcal_band[0] <= found.get("ENERC_KCAL", 0) <= r.kcal_band[1] else []
+        flags = problems(r, found)
+        # A failed general check would hold back only the fields it names: here the dish waits whole.
+        waits = bool(flags or checks.flags(found, "dishes")) or r.slug in in_hand
         for suffix, name, lang in (("", r.name_en, "en"), (".ru", r.name_ru, "ru")):
             records.append(ingest.Record(
                 id=f"recipe:{r.slug}{suffix}", source=SOURCE, layer="core", licence=licence,
                 name=name, lang=lang, serving_g=r.serving_g, values=found, observed_at=at,
-                categories=["recipe:dish"], extra_flags=list(flags), review_all=True, group=r.slug))
+                categories=["recipe:dish"], extra_flags=list(flags), review_all=waits, group=r.slug))
     foods = obs = 0
     if records:
         foods, obs = ingest.run(SOURCE, registry_ref(), records)
@@ -1420,8 +1448,22 @@ def build(recipes: tuple[Recipe, ...] = RECIPES) -> dict:
             "foods": foods, "observations": obs} | _sweep(at)
 
 
+# Records a person has in hand: the newest value of some nutrient waits for review or was rejected. The build's own
+# sweep rejects only superseded values, never the newest, and those of a retired recipe: brought back, it waits. The nulls
+# that withdraw a retired recipe are nobody's decision and must not hide one: they are looked past.
+IN_HAND_SQL = """
+select distinct food_id
+from (select distinct on (food_id, nutrient) food_id, status
+      from observation where food_id like 'recipe:%'
+        and not (status = 'accepted' and review_note is not distinct from 'recipe retired')
+      order by food_id, nutrient, observed_at desc, id desc) newest
+where status <> 'accepted'
+"""
+
+
 def _sweep(at: datetime) -> dict:
-    """Nothing pending or orphaned after a build. A recipe record whose slug left RECIPES is retired:
+    """Nothing unsigned, stale or orphaned after a build. A value accepted by the checks alone is signed, so
+    `review.undo` finds it. A recipe record whose slug left RECIPES is retired:
     its pending values are rejected and every nutrient it still serves is withdrawn by a null
     observation — the convention VALUES_SQL reads — so no orphan keeps serving. And only the newest
     values of a live recipe ever wait for review: an older pending row is rejected once a newer
@@ -1437,6 +1479,9 @@ def _sweep(at: datetime) -> dict:
                 "review_note = 'recipe retired' where status = 'pending' and food_id = any(:ids)"),
                 {"by": REVIEWER, "ids": retired})
             conn.execute(text(WITHDRAW_SQL), {"by": REVIEWER, "ids": retired, "at": at})
+        conn.execute(text(
+            "update observation set reviewed_by = :by, reviewed_at = now(), review_note = :note "
+            "where food_id like 'recipe:%' and status = 'accepted' and reviewed_by is null"), {"by": REVIEWER, "note": PASSED})
         superseded = conn.execute(text(
             "update observation o set status = 'rejected', reviewed_by = :by, reviewed_at = now(), "
             "review_note = :note where o.food_id like 'recipe:%' and o.status = 'pending' and exists ("
@@ -1465,6 +1510,16 @@ def _rank(licence: str) -> int:
     from fooddb.resolve import LICENCES
 
     return LICENCES.index(licence) if licence in LICENCES else len(LICENCES)
+
+
+def take_back(slug: str) -> int:
+    """Return every value a dish got from the checks alone to the review queue; what a person decided stays. The dish
+    stops serving them at the next snapshot and waits for a person from then on. Returns how many went back."""
+    with engine().begin() as conn:
+        ids = conn.execute(text("select id from observation where food_id = any(:f) and status = 'accepted' "
+                                "and reviewed_by = :by and review_note = :note"),
+                           {"f": [f"recipe:{slug}", f"recipe:{slug}.ru"], "by": REVIEWER, "note": PASSED}).scalars().all()
+        return review.undo(list(ids), REVIEWER, conn)
 
 
 def report(recipes: tuple[Recipe, ...] = RECIPES) -> str:
@@ -1496,6 +1551,7 @@ def report(recipes: tuple[Recipe, ...] = RECIPES) -> str:
         band = "" if kcal is None or not r.kcal_band else (
             "OK" if r.kcal_band[0] <= kcal <= r.kcal_band[1] else f"OUTSIDE {r.kcal_band[0]:g}–{r.kcal_band[1]:g}")
         lines.append(f"  kcal band: {band}")
+        lines.append(f"  checks: {', '.join(problems(r, found)) or 'OK'}")
         lines.append("  computed per 100 g: " + ", ".join(f"{n} {v:.4g}" for n, v in sorted(found.items())))
         if dropped:
             lines.append("  dropped, coverage <90 %: " + ", ".join(f"{n} {c:.0%}" for n, c in sorted(dropped.items())))

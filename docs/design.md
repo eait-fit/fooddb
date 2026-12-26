@@ -105,14 +105,17 @@ Dishes no usable open table carries are built as *recipes*: a formulation in `fo
 ingredient records of the composition tables with their grams in the raw mix, a cooked yield (the
 served weight divided by the raw mix) and a citation for the formulation. `build` weighs each
 ingredient's newest accepted values into per-100 g values of the cooked dish — the values are
-computed, never typed — and stores them through the normal ingest path with `review_all`, so every
-value waits in the review queue and the dish is invisible until a person has accepted it once. A
+computed, never typed — and stores them through the normal ingest path. A dish that passes its
+checks (kcal inside its band, sodium, kJ against kcal, all main values stated, and the general
+checks of every record) serves without a person. Any other dish waits in the review queue as a
+whole, and so does one a person has in hand: a value of it still in the queue, or rejected. A
 nutrient an ingredient does not state counts only toward its share of the mix; below 90 % coverage
 the nutrient is dropped rather than understated. Each recipe declares a plausible kcal band and an
-outlier is flagged for review. `fooddb recipes` prints the formulations with the computed values —
-the readable review list. One recipe makes two records on one product: `recipe:<slug>` with the
+outlier is flagged for review. `fooddb recipes` prints the formulations with the computed values and
+the checks — the readable review list; `fooddb recipes --take-back <slug>` returns a dish that serves
+by its checks alone to the queue. One recipe makes two records on one product: `recipe:<slug>` with the
 English name and `recipe:<slug>.ru` with the Russian one. Every snapshot build recomputes the
-recipes first, so an ingredient update or an edited formulation re-enters review on its own.
+recipes first, so an ingredient update or an edited formulation goes through the same checks again.
 Recipe records stay out of matching and rank below every composition table: a real table entry for
 the same dish always wins over a computed one. The recipe's licence tag is the most restrictive of
 its ingredients' licences, and its `attribution` is the union of the sources they came from.

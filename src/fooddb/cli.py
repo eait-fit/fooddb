@@ -149,10 +149,16 @@ def match_train(out: Path = typer.Option(None, help="model file; default: $FOODD
 
 
 @app.command()
-def recipes() -> None:
+def recipes(take_back: str = typer.Option(None, help="slug: return the values this dish got from the checks alone to the review queue")) -> None:
     """The recipe layer's review list: each dish's formulation, citation and computed values."""
     from fooddb import recipes as r
 
+    if take_back:
+        if not (n := r.take_back(take_back)):
+            typer.echo(f"{take_back}: nothing taken back; no such dish, or no value it got from the checks alone", err=True)
+            raise typer.Exit(1)
+        typer.echo(f"{take_back}: {n} values back in the review queue, out of service from the next snapshot")
+        return
     typer.echo(r.report())
 
 

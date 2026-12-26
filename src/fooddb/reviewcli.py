@@ -28,7 +28,7 @@ disagree with the macros by Atwater), macros-over-100g (protein + fat + carbohyd
 per 100 g), sugars-over-carbs, saturates-over-fat, negative-value, out-of-range (a value outside
 its food group's range), carbs-regime-unknown (an OFF label's carbohydrate that does not say
 whether it is total or available; stored as total) and seal-disagreement (a "high in …" seal on
-the pack that the values do not reach). Records held back in full — review_all, e.g. recipes —
+the pack that the values do not reach). Records held back in full — review_all, e.g. recipes that fail a check —
 carry no check name; they appear in the `sources` facet, not under a check."""
 
 DECISIONS = """\
