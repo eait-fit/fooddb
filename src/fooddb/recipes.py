@@ -15,7 +15,8 @@ English name the eait matcher keys on, `recipe:<slug>.ru` with the Russian one. 
 computed values, so the Russian record is invisible too until it is reviewed.
 
 Carbohydrate is normalised to CHOAVL: an ingredient that only states CHOCDF (by difference, fibre
-inside) and FIBTG gives CHOAVL = CHOCDF − FIBTG, so a recipe can mix US and EU sources.
+inside) and FIBTG gives CHOAVL = CHOCDF − FIBTG, so a recipe can mix US and EU sources. FDC records state
+kcal without kJ; theirs is taken from kcal.
 
 The licence of a recipe record and its values is the most restrictive among its ingredients'
 licences (`resolve.LICENCES` order); the attribution of a served recipe product is the union of the
@@ -38,6 +39,7 @@ SOURCE = "recipe"
 REVIEWER = "fooddb:recipes"  # the by-line the build's own sweep writes on the rows it decides
 MIN_COVERAGE = 0.9  # a nutrient is computed when ingredients with a stated value make ≥90 % of the raw mix
 OUTLIER_FLAG = "recipe-kcal-outside-band"
+KJ_PER_KCAL = 4.184
 # Computed values keep ~6 significant digits: that is far beyond what a formulation justifies, and a value
 # that survives the wire to `numeric` unchanged is what the ingest diff compares against — anything longer
 # arrives rounded to 15 digits and every rebuild would store a "new" value that waits for review again.
@@ -76,7 +78,7 @@ RECIPES: tuple[Recipe, ...] = (
            "fooddb editorial: boiled fatty mutton and lamb over boiled noodle sheets with onion and a ladle "
            "of broth — the Kazakh serving, nothing evaporates once plated",
            (I("bls:U856132", 200), I("bls:U867132", 200), I("bls:E432032", 400), I("bls:G480100", 80),
-            I("ciqual:18066", 120)),
+            I("ciqual:18066", 120), I("ciqual:11017", 8)),
            cooked_yield=1.0, kcal_band=(140, 260), serving_g=350),
     Recipe("manty", "Manty", "Манты",
            "fooddb editorial: steamed lamb dumplings — unleavened dough (flour, water, egg) around minced lamb "
@@ -148,7 +150,7 @@ RECIPES: tuple[Recipe, ...] = (
            "garlic and tomato paste fried in oil, water to the serving broth",
            (I("bls:E432000", 150), I("bls:U184100", 150), I("bls:G543100", 80), I("bls:R160000", 20),
             I("bls:G620100", 50), I("bls:G480100", 60), I("bls:G490100", 5), I("bls:Q320000", 20),
-            I("ciqual:18066", 500)),
+            I("ciqual:18066", 500), I("ciqual:11017", 8)),
            cooked_yield=0.95, kcal_band=(70, 140), serving_g=350),
     Recipe("samsa", "Samsa", "Самса",
            "fooddb editorial: baked pastry — butter dough around minced lamb with onion and tail fat; baking "
@@ -674,12 +676,14 @@ RECIPES: tuple[Recipe, ...] = (
         "fooddb editorial: grilled spiced chicken in flatbread with garlic sauce, pickles and "
         "tomato — the filled wrap, both parts weighed",
         (I("bls:V4A5172", 180), I("bls:B782100", 120), I("bls:G520100", 60), I("bls:G561100", 60),
-         I("bls:G520802", 30), I("ciqual:11054", 40), I("bls:G490100", 5), I("bls:Q320000", 15)),
+         I("bls:G520802", 30), I("ciqual:11054", 40), I("bls:G490100", 5), I("bls:Q320000", 15),
+         I("ciqual:11017", 3)),
         cooked_yield=1.0, kcal_band=(180, 260), serving_g=300),
  Recipe("shawarma-beef", "Beef shawarma wrap", "Шаурма с говядиной",
         "fooddb editorial: grilled spiced beef in flatbread with garlic sauce, pickles and onion",
         (I("bls:U163182", 180), I("bls:B782100", 120), I("bls:G561100", 60), I("bls:G520802", 30),
-         I("bls:G480100", 40), I("ciqual:11054", 40), I("bls:G490100", 5), I("bls:Q320000", 15)),
+         I("bls:G480100", 40), I("ciqual:11054", 40), I("bls:G490100", 5), I("bls:Q320000", 15),
+         I("ciqual:11017", 3)),
         cooked_yield=1.0, kcal_band=(190, 280), serving_g=300),
  Recipe("kabsa", "Chicken kabsa", "Кабса с курицей",
         "fooddb editorial: Saudi spiced rice — chicken simmered with tomato, then rice cooked in "
@@ -821,7 +825,8 @@ RECIPES: tuple[Recipe, ...] = (
         "fooddb editorial: poached chicken over rice cooked in the broth with ginger and garlic — "
         "the plate",
         (I("bls:V413132", 150), I("bls:C352000", 120), I("ciqual:18066", 250), I("bls:R211200", 8),
-         I("bls:G490100", 5), I("bls:G520100", 40), I("bls:R143000", 10)),
+         I("bls:G490100", 5), I("bls:G520100", 40), I("bls:R143000", 10),
+         I("ciqual:11017", 4)),
         cooked_yield=0.95, kcal_band=(105, 175), serving_g=350),
  Recipe("adobo", "Chicken adobo", "Курица адобо",
         "fooddb editorial: chicken braised in vinegar, soy, garlic and bay; ~20 % evaporates",
@@ -846,8 +851,9 @@ RECIPES: tuple[Recipe, ...] = (
          I("ciqual:11017", 5)),
         cooked_yield=0.95, kcal_band=(100, 160), serving_g=300),
  Recipe("suya", "Suya", "Суйя",
-        "fooddb editorial: beef skewers coated in ground-peanut chili spice, grilled — loses ~30 %",
-        (I("bls:U184100", 300), I("bls:H110600", 50), I("fdc:170932", 8), I("bls:G490100", 5),
+        "fooddb editorial: beef skewers coated in peanut chili spice, grilled — loses ~30 %; the spice is "
+        "made of pressed peanut cake, low-fat peanut flour stands in",
+        (I("bls:U184100", 300), I("fdc:172435", 50), I("fdc:170932", 8), I("bls:G490100", 5),
          I("ciqual:11017", 5), I("bls:Q320000", 10)),
         cooked_yield=0.7, kcal_band=(200, 300), serving_g=150),
  Recipe("doro-wat", "Doro wat", "Доро ват",
@@ -946,7 +952,8 @@ RECIPES: tuple[Recipe, ...] = (
  Recipe("paneer-tikka", "Paneer tikka", "Панир тикка",
         "fooddb editorial: paneer cubes marinated in spiced yogurt, grilled — loses ~15 %",
         (I("matvaretabellen:01.301", 300), I("ciqual:19593", 80), I("fdc:170923", 4), I("ciqual:11088", 3),
-         I("bls:G543100", 50), I("bls:Q320000", 10)),
+         I("bls:G543100", 50), I("bls:Q320000", 10),
+         I("ciqual:11017", 4)),
         cooked_yield=0.85, kcal_band=(230, 320), serving_g=150),
  Recipe("aloo-paratha", "Aloo paratha", "Алу паратха",
         "fooddb editorial: wholewheat flatbread around spiced mashed potato, fried on the griddle "
@@ -958,7 +965,8 @@ RECIPES: tuple[Recipe, ...] = (
         "fooddb editorial: pork marinated in vinegar, garlic and chili, braised hot; ~15 % "
         "evaporates",
         (I("bls:U632100", 300), I("bls:R121000", 40), I("bls:G490100", 12), I("fdc:170932", 8),
-         I("fdc:170923", 4), I("bls:G480100", 80), I("bls:Q320000", 15), I("ciqual:18066", 100)),
+         I("fdc:170923", 4), I("bls:G480100", 80), I("bls:Q320000", 15), I("ciqual:18066", 100),
+         I("ciqual:11017", 5)),
         cooked_yield=0.85, kcal_band=(130, 230), serving_g=250),
  Recipe("poha", "Poha", "Поха",
         "fooddb editorial: flattened rice steamed with onion, potato, peanuts and turmeric — rice "
@@ -972,13 +980,15 @@ RECIPES: tuple[Recipe, ...] = (
         "~20 % evaporates",
         (I("bls:U151100", 300), I("bls:C214200", 30), I("bls:R211200", 8), I("bls:G490100", 8),
          I("bls:G480100", 80), I("fdc:170923", 4), I("fdc:170932", 4), I("bls:Q320000", 30),
-         I("ciqual:18066", 300)),
+         I("ciqual:18066", 300),
+         I("ciqual:11017", 7)),
         cooked_yield=0.8, kcal_band=(130, 210), serving_g=300),
  Recipe("haleem", "Haleem", "Халим",
         "fooddb editorial: wheat, lentils and chicken pounded into a porridge with ghee and spices; "
         "~10 % evaporates",
         (I("bls:C117000", 100), I("bls:H730132", 80), I("bls:V413000", 150), I("cofid:12-502", 40),
-         I("bls:G480100", 60), I("bls:R211200", 5), I("fdc:170923", 4), I("ciqual:18066", 400)),
+         I("bls:G480100", 60), I("bls:R211200", 5), I("fdc:170923", 4), I("ciqual:18066", 400),
+         I("ciqual:11017", 8)),
         cooked_yield=0.9, kcal_band=(110, 180), serving_g=300),
  Recipe("chole-bhature", "Chole bhature", "Чоле-бхатуре",
         "fooddb editorial: spiced chickpea curry with a fried yogurt-leavened bread — the plate, "
@@ -1219,7 +1229,8 @@ RECIPES: tuple[Recipe, ...] = (
  Recipe("bacalao-pilpil", "Bacalao al pil pil", "Бакалао аль пиль-пиль",
         "fooddb editorial: cod confit in olive oil with garlic and chili, the gelatine-thickened "
         "oil keeps",
-        (I("bls:T204100", 300), I("bls:Q120000", 100), I("bls:G490100", 10), I("fdc:170106", 4)),
+        (I("bls:T204100", 300), I("bls:Q120000", 100), I("bls:G490100", 10), I("fdc:170106", 4),
+         I("ciqual:11017", 4)),
         cooked_yield=0.85, kcal_band=(240, 360), serving_g=180),
  Recipe("merluza-romana", "Merluza a la romana", "Мерлуза по-римски",
         "fooddb editorial: hake in egg-flour batter, fried; ~10 % lost, oil in",
@@ -1309,7 +1320,7 @@ RECIPES: tuple[Recipe, ...] = (
         "fooddb editorial: sushi roll — rice, nori, salmon and cream cheese with cucumber; nothing "
         "is lost",
         (I("bls:C352032", 180), I("bls:G995000", 8), I("bls:T410100", 80), I("fdc:2705760", 50),
-         I("bls:G520100", 30), I("bls:R121000", 5), I("bls:S111000", 5)),
+         I("bls:G520100", 30), I("bls:R121000", 5), I("bls:S111000", 5), I("ciqual:11017", 2)),
         cooked_yield=1.0, kcal_band=(150, 210), serving_g=200),
  Recipe("buterbrod-maslo", "Bread with butter", "Бутерброд с маслом",
         "fooddb editorial: bread-and-butter — wheat-rye bread with butter, the same as a German "
@@ -1327,19 +1338,21 @@ def registry_ref() -> str:
     return hashlib.sha256(raw.encode()).hexdigest()[:12]
 
 
-def _choavl(values: dict[str, float]) -> dict[str, float]:
-    """A record's values with carbohydrate on the CHOAVL basis: CHOCDF − FIBTG when only CHOCDF is stated."""
-    if "CHOAVL" not in values and "CHOCDF" in values and "FIBTG" in values:
-        v = dict(values)
+def _normalised(values: dict[str, float]) -> dict[str, float]:
+    """A record's values on the bases a dish is summed in: carbohydrate as CHOAVL (CHOCDF − FIBTG when only CHOCDF
+    is stated), and kJ from kcal when only kcal is stated, else the ingredient would add nothing to the dish's kJ."""
+    v = dict(values)
+    if "CHOAVL" not in v and "CHOCDF" in v and "FIBTG" in v:
         v["CHOAVL"] = max(v.pop("CHOCDF") - v["FIBTG"], 0.0)
-        return v
-    return values
+    if "ENERC_KJ" not in v and "ENERC_KCAL" in v:
+        v["ENERC_KJ"] = v["ENERC_KCAL"] * KJ_PER_KCAL
+    return v
 
 
 def compute(recipe: Recipe, values: dict[str, dict[str, float]]) -> tuple[dict[str, float], dict[str, float]]:
     """Per-100 g values of the cooked dish, and the nutrients dropped for low coverage (nutrient → the share of
     the raw mix stating it). `values` maps each ingredient record to its per-100 g values."""
-    by_record = {i.record: _choavl(values.get(i.record, {})) for i in recipe.ingredients}
+    by_record = {i.record: _normalised(values.get(i.record, {})) for i in recipe.ingredients}
     raw = sum(i.grams for i in recipe.ingredients)
     found, dropped = {}, {}
     for n in {n for v in by_record.values() for n in v}:
