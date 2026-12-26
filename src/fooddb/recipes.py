@@ -676,12 +676,14 @@ RECIPES: tuple[Recipe, ...] = (
         "fooddb editorial: grilled spiced chicken in flatbread with garlic sauce, pickles and "
         "tomato — the filled wrap, both parts weighed",
         (I("bls:V4A5172", 180), I("bls:B782100", 120), I("bls:G520100", 60), I("bls:G561100", 60),
-         I("bls:G520802", 30), I("ciqual:11054", 40), I("bls:G490100", 5), I("bls:Q320000", 15)),
+         I("bls:G520802", 30), I("ciqual:11054", 40), I("bls:G490100", 5), I("bls:Q320000", 15),
+         I("ciqual:11017", 3)),
         cooked_yield=1.0, kcal_band=(180, 260), serving_g=300),
  Recipe("shawarma-beef", "Beef shawarma wrap", "Шаурма с говядиной",
         "fooddb editorial: grilled spiced beef in flatbread with garlic sauce, pickles and onion",
         (I("bls:U163182", 180), I("bls:B782100", 120), I("bls:G561100", 60), I("bls:G520802", 30),
-         I("bls:G480100", 40), I("ciqual:11054", 40), I("bls:G490100", 5), I("bls:Q320000", 15)),
+         I("bls:G480100", 40), I("ciqual:11054", 40), I("bls:G490100", 5), I("bls:Q320000", 15),
+         I("ciqual:11017", 3)),
         cooked_yield=1.0, kcal_band=(190, 280), serving_g=300),
  Recipe("kabsa", "Chicken kabsa", "Кабса с курицей",
         "fooddb editorial: Saudi spiced rice — chicken simmered with tomato, then rice cooked in "
@@ -850,8 +852,8 @@ RECIPES: tuple[Recipe, ...] = (
         cooked_yield=0.95, kcal_band=(100, 160), serving_g=300),
  Recipe("suya", "Suya", "Суйя",
         "fooddb editorial: beef skewers coated in peanut chili spice, grilled — loses ~30 %; the spice is "
-        "pressed peanut cake, which is not in the tables, less of roasted peanut stands in",
-        (I("bls:U184100", 300), I("bls:H110600", 35), I("fdc:170932", 8), I("bls:G490100", 5),
+        "made of pressed peanut cake, low-fat peanut flour stands in",
+        (I("bls:U184100", 300), I("fdc:172435", 50), I("fdc:170932", 8), I("bls:G490100", 5),
          I("ciqual:11017", 5), I("bls:Q320000", 10)),
         cooked_yield=0.7, kcal_band=(200, 300), serving_g=150),
  Recipe("doro-wat", "Doro wat", "Доро ват",
@@ -1318,7 +1320,7 @@ RECIPES: tuple[Recipe, ...] = (
         "fooddb editorial: sushi roll — rice, nori, salmon and cream cheese with cucumber; nothing "
         "is lost",
         (I("bls:C352032", 180), I("bls:G995000", 8), I("bls:T410100", 80), I("fdc:2705760", 50),
-         I("bls:G520100", 30), I("bls:R121000", 5), I("bls:S111000", 5)),
+         I("bls:G520100", 30), I("bls:R121000", 5), I("bls:S111000", 5), I("ciqual:11017", 2)),
         cooked_yield=1.0, kcal_band=(150, 210), serving_g=200),
  Recipe("buterbrod-maslo", "Bread with butter", "Бутерброд с маслом",
         "fooddb editorial: bread-and-butter — wheat-rye bread with butter, the same as a German "

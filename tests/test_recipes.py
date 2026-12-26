@@ -169,8 +169,8 @@ def test_a_rebuild_rejects_the_pending_set_its_new_values_supersede(registered):
     rows = observation_rows("recipe:test-stew")
     pending = [r for r in rows if r["status"] == "pending"]
     superseded = [r for r in rows if r["status"] == "rejected"]
-    assert {r["nutrient"] for r in pending} == {"ENERC_KCAL", "PROCNT", "CHOAVL"}
-    assert {r["nutrient"] for r in superseded} == {"ENERC_KCAL", "PROCNT", "CHOAVL"}
+    assert {r["nutrient"] for r in pending} == {"ENERC_KCAL", "ENERC_KJ", "PROCNT", "CHOAVL"}
+    assert {r["nutrient"] for r in superseded} == {"ENERC_KCAL", "ENERC_KJ", "PROCNT", "CHOAVL"}
     assert {r["reviewed_by"] for r in superseded} == {"fooddb:recipes"}
     assert all(r["review_note"].startswith("superseded by recipe rebuild ") for r in superseded)
 
@@ -196,12 +196,12 @@ def test_a_retired_recipe_loses_its_queue_and_stops_serving(registered, monkeypa
     rows = observation_rows("recipe:test-stew") + observation_rows("recipe:test-stew.ru")
     assert not [r for r in rows if r["status"] == "pending"]  # nothing waits for review any more
     retired = [r for r in rows if r["status"] == "rejected"]
-    assert {r["nutrient"] for r in retired} == {"ENERC_KCAL", "PROCNT", "CHOAVL"}
+    assert {r["nutrient"] for r in retired} == {"ENERC_KCAL", "ENERC_KJ", "PROCNT", "CHOAVL"}
     assert {(r["reviewed_by"], r["review_note"]) for r in retired} == {("fooddb:recipes", "recipe retired")}
     # Every nutrient the record served is withdrawn by an accepted null: the orphan serves nothing.
     withdrawn = [r for r in rows
                  if r["status"] == "accepted" and r["value_per_100"] is None]
-    assert {r["nutrient"] for r in withdrawn} == {"ENERC_KCAL", "PROCNT", "CHOAVL"}
+    assert {r["nutrient"] for r in withdrawn} == {"ENERC_KCAL", "ENERC_KJ", "PROCNT", "CHOAVL"}
     assert {(r["reviewed_by"], r["review_note"]) for r in withdrawn} == {("fooddb:recipes", "recipe retired")}
     p = client().get("/v1/records/recipe:test-stew").json()
     assert p["per_100"] == {}
