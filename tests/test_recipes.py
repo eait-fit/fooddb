@@ -150,7 +150,7 @@ def observation_rows(record_id: str) -> list[dict]:
 
     with engine().connect() as conn:
         return [dict(r) for r in conn.execute(text(
-            "select nutrient, value_per_100, status, reviewed_by, review_note from observation "
+            "select id, nutrient, value_per_100, status, reviewed_by, review_note from observation "
             "where food_id = :id order by nutrient, observed_at, id"), {"id": record_id}).mappings()]
 
 
@@ -221,3 +221,122 @@ def test_an_uncomputable_recipe_is_a_warning_named_in_the_result(registered):
     assert result["recipes"] == 0 and result["skipped"] == 1
     assert result["uncomputable"] == {"test-stew": ["fdc:1", "cofid:2", "frida:3"]}
     assert [m for m in seen if "test-stew" in m and "fdc:1" in m]
+
+
+def dish(slug):
+    from fooddb.recipes import RECIPES
+
+    return next(r for r in RECIPES if r.slug == slug)
+
+
+def full(**values):
+    return {"ENERC_KCAL": 200.0, "ENERC_KJ": 836.8, "PROCNT": 10.0, "FAT": 10.0, "CHOAVL": 17.5, "NA": 400.0} | values
+
+
+@pytest.mark.parametrize("slug, kcal, kj, na, problem", [
+    # As the build of 26 December 2026 computed them: no salt in the recipe.
+    ("nihari", 135.016, 545.857, 28.5514, "recipe-sodium-outside-range"),
+    ("vindaloo", 155.589, 620.873, 45.4504, "recipe-sodium-outside-range"),
+    # And kJ that missed the ingredients which state kcal only.
+    ("nihari", 135.016, 545.857, 28.5514, "recipe-kj-off-kcal"),
+    ("vindaloo", 155.589, 620.873, 45.4504, "recipe-kj-off-kcal"),
+    ("chicken-tikka", 166.003, 645.602, 788.33, "recipe-kj-off-kcal"),
+    ("adana-kebab", 293.16, 1197.01, 908.47, "recipe-kj-off-kcal"),
+    ("chole-bhature", 224.719, 917.426, 464.193, "recipe-kj-off-kcal"),
+    ("doro-wat", 198.418, 797.383, 516.075, "recipe-kj-off-kcal"),
+    ("patatas-bravas", 182.806, 749.472, 486.138, "recipe-kj-off-kcal"),
+    ("salsa-brava", 94.8685, 377.437, 509.299, "recipe-kj-off-kcal"),
+    ("teriyaki-salmon", 205.998, 816.286, 579.96, "recipe-kj-off-kcal"),
+    ("suya", 307.744, 1244.69, 797.212, "recipe-kj-off-kcal"),
+    ("suya", 307.744, 1244.69, 797.212, "recipe-kcal-outside-band"),
+])
+def test_the_checks_catch_the_dishes_of_26_december(slug, kcal, kj, na, problem):
+    from fooddb import recipes
+
+    assert problem in recipes.problems(dish(slug), full(ENERC_KCAL=kcal, ENERC_KJ=kj, NA=na))
+
+
+def test_a_sound_dish_has_no_problem_and_each_check_stands_alone():
+    import dataclasses
+
+    from fooddb import recipes
+
+    r = dataclasses.replace(stew(), kcal_band=(100, 300))
+    assert recipes.problems(r, full()) == []
+    assert recipes.problems(dataclasses.replace(r, kcal_band=None), full()) == ["recipe-no-kcal-band"]
+    assert recipes.problems(r, full(NA=1300.0)) == ["recipe-sodium-outside-range"]
+    for kj in (836.8 * 0.97, 836.8 * 1.03):
+        assert recipes.problems(r, full(ENERC_KJ=kj)) == ["recipe-kj-off-kcal"]
+    for n in recipes.STATED:
+        assert "recipe-value-missing" in recipes.problems(r, {k: v for k, v in full().items() if k != n})
+    sweet = dataclasses.replace(r, salted=False)
+    assert recipes.problems(sweet, full(NA=2.0)) == []
+    assert recipes.problems(sweet, full(NA=1300.0)) == ["recipe-sodium-outside-range"]
+
+
+SOUND = {"ENERC_KCAL": 100.0, "ENERC_KJ": 418.4, "PROCNT": 10.0, "FAT": 4.0, "CHOAVL": 6.0, "NA": 150.0}
+
+
+def sound_ingredients(ref="s1", at=None, **values):
+    from fooddb import ingest
+
+    when = {"observed_at": at} if at else {}
+    ingest.run("t", ref, [rec(id=i, source=i.split(":")[0], values=SOUND | values, **when) for i in ("fdc:1", "cofid:2", "frida:3")])
+
+
+def served(nutrient="ENERC_KCAL"):
+    r = client().get("/v1/records/recipe:test-stew")
+    return r.json()["per_100"].get(nutrient, {}).get("value") if r.status_code == 200 else None
+
+
+def test_a_dish_that_passes_every_check_serves_at_once_and_can_be_taken_back(registered):
+    from fooddb import recipes, review
+
+    sound_ingredients()
+    recipes.build([registered])
+    rows = observation_rows("recipe:test-stew") + observation_rows("recipe:test-stew.ru")
+    assert {r["status"] for r in rows} == {"accepted"} and served() == 200
+    assert {(r["reviewed_by"], r["review_note"]) for r in rows} == {("fooddb:recipes", "passed the recipe checks")}
+    ids = [r["id"] for r in rows]
+    assert review.undo(ids, "fooddb:recipes") == len(ids)
+    recipes.build([registered])  # taken back by a person: the next build must not put it up again
+    assert served() is None and len(pending_ids("recipe:test-stew")) == len(SOUND)
+
+
+@pytest.mark.parametrize("decision", [None, "reject"])
+def test_a_dish_a_person_has_in_hand_waits_whole(registered, decision):
+    import dataclasses
+    from datetime import UTC, datetime
+
+    from fooddb import recipes, review
+
+    sound_ingredients()
+    recipes.build([dataclasses.replace(registered, kcal_band=(10, 20))])  # outside its band: it waits
+    ids = pending_ids("recipe:test-stew") + pending_ids("recipe:test-stew.ru")
+    assert len(ids) == 2 * len(SOUND) and served() is None
+    for i in ids if decision else []:
+        review.decide(i, decision, "tester")
+    # One value changes and the dish now passes, but the person's part is not done: nothing serves, not even that value.
+    sound_ingredients("s2", datetime(2026, 6, 1, tzinfo=UTC), NA=160.0)
+    recipes.build([registered])
+    rows = observation_rows("recipe:test-stew")
+    assert not [r for r in rows if r["status"] == "accepted"] and served() is None
+    assert "NA" in {r["nutrient"] for r in rows if r["status"] == "pending"}
+
+
+def test_a_change_serves_when_it_passes_and_waits_with_the_old_value_served_when_not(registered):
+    from datetime import UTC, datetime
+
+    from fooddb import recipes
+
+    sound_ingredients()
+    recipes.build([registered])
+    sound_ingredients("s2", datetime(2026, 6, 1, tzinfo=UTC), NA=200.0)
+    recipes.build([registered])
+    assert served("NA") == 400
+    # The salt is lost: every changed value waits, also the ones that are fine by themselves.
+    sound_ingredients("s3", datetime(2026, 6, 2, tzinfo=UTC), NA=5.0, PROCNT=10.5)
+    recipes.build([registered])
+    assert (served("NA"), served("PROCNT")) == (400, 20)
+    pending = {r["nutrient"] for r in observation_rows("recipe:test-stew") if r["status"] == "pending"}
+    assert pending == {"NA", "PROCNT"}

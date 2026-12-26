@@ -162,7 +162,7 @@ flowchart TD
     tabsrc["BLS (in a zip), CIQUAL, CoFID, Frida and MEXT xlsx, Fineli and TFDA zip of CSV,<br/>Matvaretabellen JSON"] -->|"stream to a tempfile, then row by row"| tabrec["bls, ciqual, cofid, fineli, frida, matvaretabellen, mext, tfda<br/>records()"]
     tabrec --> run
     offsrc["OFF delta or dump, jsonl.gz"] -->|"stream, gunzip line by line"| offrec["off.records()<br/>gtin.normalize, per_100, basis, categories, labels"]
-    reg["recipe registry<br/>(recipes.py)"] -->|"computed from ingredient records,<br/>never typed"| rrec["recipes.build()<br/>review_all: every value waits"]
+    reg["recipe registry<br/>(recipes.py)"] -->|"computed from ingredient records,<br/>never typed"| rrec["recipes.build()<br/>a dish that passes its checks serves,<br/>any other waits whole"]
     fdcrec --> run["ingest.run()<br/>batches of 500 records"]
     offrec --> run
     rrec --> run
@@ -755,15 +755,17 @@ the reasoning written down.
   review list names it (`recipes.report`, `fooddb recipes`). Computed values are rounded to six
   significant digits so a rebuild with unchanged ingredients stores nothing.
 - `recipes.build` stores the values through `ingest.run` under the source `recipe` in the `core`
-  layer with `review_all`: every value waits in the review queue, and the record is invisible until
-  a person has accepted it once (`recipes.py:224`). Each recipe declares a plausible kcal band per
-  100 g; an outlier carries the flag `recipe-kcal-outside-band` for the reviewer. The build runs
-  inside `build_snapshot`, so every snapshot first recomputes the recipes (`jobs.py:80`), and a
-  manual `fooddb run recipes` does the same outside the schedule. A changed ingredient or
-  formulation stores new pending values while the last accepted ones keep serving.
+  layer. `recipes.problems` checks each dish: kcal inside its declared band, sodium of 120 to
+  1200 mg per 100 g (`salted=False` on sweets, drinks and plain dairy lifts the lower bound), kJ
+  within 2 % of kcal × 4.184, and energy, macros and sodium all stated. A dish that passes serves
+  from that build on, signed `fooddb:recipes`; `review.undo` takes it back. A dish that fails a
+  check, here or in `checks.flags`, waits in the review queue with all its changed values, and so
+  does a dish with a value still in the queue or rejected by a person. The last accepted values
+  keep serving meanwhile. The build runs inside `build_snapshot`, so every snapshot first
+  recomputes the recipes, and a manual `fooddb run recipes` does the same outside the schedule.
 - One recipe makes two records sharing one product through `ingest.Record.group`: `recipe:<slug>`
   with the English name the eait matcher keys on and `recipe:<slug>.ru` with the Russian one. Both
-  hold the same computed values, so the Russian record is reviewed too and invisible before that.
+  hold the same computed values and are decided together.
 - Recipe records do not take part in matching (`match.py:39`): a merge with a branded or crowd
   record would bury the reviewed values. Their source ranks below every table in the resolver, so a
   real table entry for the same dish wins over a computed one.
