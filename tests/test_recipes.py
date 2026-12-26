@@ -290,15 +290,14 @@ def served(nutrient="ENERC_KCAL"):
 
 
 def test_a_dish_that_passes_every_check_serves_at_once_and_can_be_taken_back(registered):
-    from fooddb import recipes, review
+    from fooddb import recipes
 
     sound_ingredients()
     recipes.build([registered])
     rows = observation_rows("recipe:test-stew") + observation_rows("recipe:test-stew.ru")
     assert {r["status"] for r in rows} == {"accepted"} and served() == 200
     assert {(r["reviewed_by"], r["review_note"]) for r in rows} == {("fooddb:recipes", "passed the recipe checks")}
-    ids = [r["id"] for r in rows]
-    assert review.undo(ids, "fooddb:recipes") == len(ids)
+    assert recipes.take_back("test-stew") == len(rows) and recipes.take_back("test-stew") == 0
     recipes.build([registered])  # taken back by a person: the next build must not put it up again
     assert served() is None and len(pending_ids("recipe:test-stew")) == len(SOUND)
 
@@ -340,3 +339,47 @@ def test_a_change_serves_when_it_passes_and_waits_with_the_old_value_served_when
     assert (served("NA"), served("PROCNT")) == (400, 20)
     pending = {r["nutrient"] for r in observation_rows("recipe:test-stew") if r["status"] == "pending"}
     assert pending == {"NA", "PROCNT"}
+
+
+def test_a_dish_that_fails_a_general_check_waits_whole(registered):
+    from fooddb import recipes
+
+    # Each ingredient passes: 0.4 g more sugar than carbohydrate is rounding. The dish, cooked down to half, does not.
+    sound_ingredients(SUGAR=6.4)
+    recipes.build([registered])
+    rows = observation_rows("recipe:test-stew")
+    assert {r["nutrient"] for r in rows} == {*SOUND, "SUGAR"} and {r["status"] for r in rows} == {"pending"}
+    assert served() is None
+
+
+def test_what_a_person_decided_is_not_taken_back(registered):
+    from datetime import UTC, datetime
+
+    from fooddb import recipes, review
+
+    ingredients()  # not all main values: the dish waits, and a person accepts it
+    recipes.build([registered])
+    for i in pending_ids("recipe:test-stew") + pending_ids("recipe:test-stew.ru"):
+        review.decide(i, "accept", "tester")
+    sound_ingredients("s2", datetime(2026, 6, 1, tzinfo=UTC), ENERC_KCAL=110.0, ENERC_KJ=460.24)
+    recipes.build([registered])
+    assert served() == 220
+    assert recipes.take_back("test-stew") > 0
+    assert served() == 225  # the value the person accepted serves again
+
+
+def test_a_retired_recipe_that_comes_back_waits_whole(registered, monkeypatch):
+    import dataclasses
+    from datetime import UTC, datetime
+
+    from fooddb import recipes
+
+    sound_ingredients()
+    recipes.build([dataclasses.replace(registered, kcal_band=(10, 20))])
+    with_it = recipes.RECIPES
+    monkeypatch.setattr(recipes, "RECIPES", ())
+    recipes.build(())
+    monkeypatch.setattr(recipes, "RECIPES", with_it)
+    sound_ingredients("s2", datetime(2026, 6, 1, tzinfo=UTC), NA=160.0)
+    recipes.build([registered])
+    assert not [r for r in observation_rows("recipe:test-stew") if r["status"] == "accepted"] and served() is None

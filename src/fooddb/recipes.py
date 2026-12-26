@@ -5,7 +5,7 @@ with their grams in the raw mix, a cooked yield (the cooked dish's weight divide
 a water-loss factor below 1, a gain above) and the citation of its formulation. `compute` weighs
 each ingredient's newest accepted per-100 g values into the cooked dish's; `build` stores them
 through the normal ingest path. A dish that passes every check (`problems`) serves at once, signed
-`fooddb:recipes` so `review.undo` can take it back. Any other dish waits in the review queue as a
+`fooddb:recipes`; `take_back` returns it to the queue. Any other dish waits in the review queue as a
 whole, and so does one with values still in the queue or rejected by a person: a dish never serves
 half reviewed. The same build sweeps after itself: a
 record's older pending rows are rejected once a newer observation of the nutrient exists, and a
@@ -34,11 +34,12 @@ from datetime import UTC, datetime
 from loguru import logger
 from sqlalchemy import text
 
-from fooddb import checks, ingest
+from fooddb import checks, ingest, review
 from fooddb.db import engine
 
 SOURCE = "recipe"
 REVIEWER = "fooddb:recipes"  # the by-line the build's own sweep writes on the rows it decides
+PASSED = "passed the recipe checks"
 MIN_COVERAGE = 0.9  # a nutrient is computed when ingredients with a stated value make ≥90 % of the raw mix
 OUTLIER_FLAG = "recipe-kcal-outside-band"
 KJ_PER_KCAL = 4.184
@@ -1417,7 +1418,7 @@ def build(recipes: tuple[Recipe, ...] = RECIPES) -> dict:
             if row["value"] is not None:
                 values.setdefault(row["food_id"], {})[row["nutrient"]] = row["value"]
         in_hand = {i.removeprefix("recipe:").removesuffix(".ru")
-                   for i in conn.execute(text(IN_HAND_SQL), {"by": REVIEWER}).scalars()}
+                   for i in conn.execute(text(IN_HAND_SQL)).scalars()}
     at = datetime.now(UTC)
     records = []
     uncomputable = {}
@@ -1447,13 +1448,14 @@ def build(recipes: tuple[Recipe, ...] = RECIPES) -> dict:
             "foods": foods, "observations": obs} | _sweep(at)
 
 
-# Records a person has in hand: the newest value of some nutrient waits for review, or a person rejected it.
+# Records a person has in hand: the newest value of some nutrient waits for review or was rejected. The build's own
+# sweep rejects only superseded values, never the newest, and those of a retired recipe: brought back, it waits.
 IN_HAND_SQL = """
 select distinct food_id
-from (select distinct on (food_id, nutrient) food_id, status, reviewed_by
+from (select distinct on (food_id, nutrient) food_id, status
       from observation where food_id like 'recipe:%'
       order by food_id, nutrient, observed_at desc, id desc) newest
-where status = 'pending' or status = 'rejected' and reviewed_by is distinct from :by
+where status <> 'accepted'
 """
 
 
@@ -1476,8 +1478,8 @@ def _sweep(at: datetime) -> dict:
                 {"by": REVIEWER, "ids": retired})
             conn.execute(text(WITHDRAW_SQL), {"by": REVIEWER, "ids": retired, "at": at})
         conn.execute(text(
-            "update observation set reviewed_by = :by, reviewed_at = now(), review_note = 'passed the recipe checks' "
-            "where food_id like 'recipe:%' and status = 'accepted' and reviewed_by is null"), {"by": REVIEWER})
+            "update observation set reviewed_by = :by, reviewed_at = now(), review_note = :note "
+            "where food_id like 'recipe:%' and status = 'accepted' and reviewed_by is null"), {"by": REVIEWER, "note": PASSED})
         superseded = conn.execute(text(
             "update observation o set status = 'rejected', reviewed_by = :by, reviewed_at = now(), "
             "review_note = :note where o.food_id like 'recipe:%' and o.status = 'pending' and exists ("
@@ -1506,6 +1508,16 @@ def _rank(licence: str) -> int:
     from fooddb.resolve import LICENCES
 
     return LICENCES.index(licence) if licence in LICENCES else len(LICENCES)
+
+
+def take_back(slug: str) -> int:
+    """Return every value a dish got from the checks alone to the review queue; what a person decided stays. The dish
+    stops serving them at the next snapshot and waits for a person from then on. Returns how many went back."""
+    with engine().begin() as conn:
+        ids = conn.execute(text("select id from observation where food_id = any(:f) and status = 'accepted' "
+                                "and reviewed_by = :by and review_note = :note"),
+                           {"f": [f"recipe:{slug}", f"recipe:{slug}.ru"], "by": REVIEWER, "note": PASSED}).scalars().all()
+        return review.undo(list(ids), REVIEWER, conn)
 
 
 def report(recipes: tuple[Recipe, ...] = RECIPES) -> str:

@@ -758,7 +758,7 @@ the reasoning written down.
   layer. `recipes.problems` checks each dish: kcal inside its declared band, sodium of 120 to
   1200 mg per 100 g (`salted=False` on sweets, drinks and plain dairy lifts the lower bound), kJ
   within 2 % of kcal × 4.184, and energy, macros and sodium all stated. A dish that passes serves
-  from that build on, signed `fooddb:recipes`; `review.undo` takes it back. A dish that fails a
+  from that build on, signed `fooddb:recipes`; `fooddb recipes --take-back <slug>` returns it to the queue. A dish that fails a
   check, here or in `checks.flags`, waits in the review queue with all its changed values, and so
   does a dish with a value still in the queue or rejected by a person. The last accepted values
   keep serving meanwhile. The build runs inside `build_snapshot`, so every snapshot first

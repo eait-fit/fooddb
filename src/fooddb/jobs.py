@@ -97,8 +97,8 @@ def build_recipes() -> None:
 def build_snapshot(full: bool = False) -> None:
     from fooddb import snapshot
 
-    # Recipes recompute from their ingredients' current values before the build freezes: a changed
-    # formulation or ingredient lands in the queue for review, and the accepted values serve tonight.
+    # Recipes recompute from their ingredients' current values before the build freezes: a changed dish that
+    # passes its checks serves tonight, any other lands in the queue and its accepted values keep serving.
     try:
         build_recipes()
     except Exception as e:  # a recipe must never take the snapshot down: the build still runs
