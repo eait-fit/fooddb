@@ -256,6 +256,34 @@ def test_the_checks_catch_the_dishes_of_26_december(slug, kcal, kj, na, problem)
     assert problem in recipes.problems(dish(slug), full(ENERC_KCAL=kcal, ENERC_KJ=kj, NA=na))
 
 
+# kcal and sodium per 100 g as the open tables print them; None: the table states no sodium.
+TABLE = {
+    "bls:B251000": (207, 511), "bls:B821000": (364, 758.7), "bls:C214200": (349, 0.7), "bls:C352032": (117, 9.77),
+    "bls:E401032": (146, 0.7), "bls:F502100": (132, 5), "bls:F601600": (30, 3.74), "bls:G480100": (34, 9),
+    "bls:G490100": (97, 7.87), "bls:G520100": (16, 3), "bls:G543100": (36, 1.25), "bls:G561100": (22, 4),
+    "bls:H120100": (721, None), "bls:H120400": (718, 0), "bls:H154000": (227, 22), "bls:H720902": (136, 225),
+    "bls:H730132": (119, None), "bls:H742132": (126.4, None), "bls:H770132": (111, None), "bls:M173800": (308, 34),
+    "bls:Q120000": (899, 1.49), "bls:Q230000": (900, 1), "bls:Q320000": (900, 1.29), "bls:Q6A4000": (732, 774),
+    "bls:R143000": (66, 4613), "bls:R211200": (48, 12), "bls:R459000": (128, 34), "bls:S111000": (400, 5),
+    "bls:T410100": (180, 31.9), "ciqual:11017": (0, 39100), "ciqual:11075": (321, 18), "ciqual:18066": (0, 2.4),
+    "ciqual:20360": (125, 5.76), "ciqual:20503": (116, 8.4), "fdc:170106": (40, 9), "fdc:170151": (565, 11),
+    "fdc:172427": (105, 7),
+}
+
+
+@pytest.mark.parametrize("slug", ["adjika", "muhammara", "koshari", "puff-puff", "mandazi", "dal-makhani", "poke",
+                                  "buterbrod-maslo"])
+def test_the_eight_dishes_that_waited_for_their_recipe_are_inside_the_bounds(slug):
+    from fooddb import recipes
+
+    r = dish(slug)
+    values = {i.record: {"ENERC_KCAL": TABLE[i.record][0]} | (
+        {} if TABLE[i.record][1] is None else {"NA": TABLE[i.record][1]}) for i in r.ingredients}
+    found, _ = recipes.compute(r, values)
+    assert "NA" in found
+    assert recipes.problems(r, found | {"PROCNT": 1.0, "FAT": 1.0, "CHOAVL": 1.0}) == []
+
+
 def test_a_sound_dish_has_no_problem_and_each_check_stands_alone():
     import dataclasses
 
