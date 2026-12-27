@@ -387,6 +387,20 @@ def test_a_plain_query_prefers_the_plain_food_to_a_salted_sweetened_or_breaded_o
     assert first("chocolate soy milk") == "Soy milk, chocolate"
 
 
+@pytest.mark.parametrize("variant, plain, query, first", [
+    ("Lentils, boiled, with salt", "Lentils, boiled, without salt", "lentils", "plain"),
+    ("Lentils, boiled, with salt", "Lentils, boiled, without salt", "salted lentils", "variant"),
+    ("Lentils, boiled, with salt", "Lentils, boiled, without salt", "unsalted lentils", "plain"),
+    ("Yoghurt, flavored", "Yoghurt, whole milk", "yoghurt", "plain"),
+    ("Yoghurt, flavored", "Yoghurt, whole milk", "flavoured yoghurt", "variant"),
+])
+def test_a_query_may_name_the_variant_in_other_words(variant, plain, query, first):
+    from fooddb import ingest
+
+    ingest.run("t", "r1", [rec(id="fdc:1", name=variant), rec(id="fdc:2", name=plain)])
+    assert names(client(), {"q": query})[0] == {"variant": "fdc:1", "plain": "fdc:2"}[first]
+
+
 def test_search_without_country_is_unchanged():
     from fooddb import ingest
 

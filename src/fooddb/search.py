@@ -13,10 +13,11 @@ CANDIDATES = 20  # name rows ranked per result row before the visibility check
 
 # Whole words that mark a name as a processed, salted, sweetened, breaded or flavored variant rather than the
 # plain food (#115, #231). A name carrying one of them loses to a plainer name when the query never asked for it
-# ("Egg, white, dried" for "egg whites", "Chicken patty, breaded" for "chicken patty").
+# ("Egg, white, dried" for "egg whites", "Chicken patty, breaded" for "chicken patty"). Words that mean the same
+# share an entry: a query that names one of them asked for all ("salted lentils" → "Lentils, with salt").
 PROCESSING = ("mix", "mixture", "babyfood", "dried", "powder", "alcoholic",
-              "juice", "nectar", "oil", "flour", "bran", "sugared", "gluten-free",
-              "sweetened", "salted", "with salt", "breaded", "flavored", "chocolate")
+              "juice", "nectar", "oil", "flour", "bran", "gluten-free",
+              "sugared|sweetened", "salted|with salt", "breaded", "flavored|flavoured", "chocolate")
 
 
 def _pids(stmt: Select) -> list[int]:
@@ -41,9 +42,10 @@ def _layers(include: str | None) -> ColumnElement[bool]:
 
 def _penalty(name: ColumnElement, query: str) -> ColumnElement[int]:
     """How many PROCESSING words a name carries that the query did not ask for (#115). Whole-word
-    match on the unaccented lowercase name, so "mixture" never counts as "mix", "unsweetened" never as
+    match on the unaccented lowercase of both, so "mixture" never counts as "mix", "unsweetened" never as
     "sweetened" and "without salt" never as "with salt". One pattern per query: this runs for every match."""
-    words = [w for w in PROCESSING if not re.search(rf"\b{w}\b", query, re.IGNORECASE)]
+    asked = stems._unaccent(query)
+    words = [w for w in PROCESSING if not re.search(rf"\b(?:{w})\b", asked, re.IGNORECASE)]
     return func.regexp_count(func.lower(func.f_unaccent(name)), f"\\m({'|'.join(words)})\\M")
 
 
