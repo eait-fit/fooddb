@@ -499,7 +499,7 @@ RECIPES: tuple[Recipe, ...] = (
         "fooddb editorial: Abkhazian-style red adjika — sweet and hot peppers ground with garlic "
         "and salt; a raw paste, nothing is lost",
         (I("bls:G543100", 300), I("fdc:170106", 100), I("bls:G490100", 60), I("bls:Q320000", 20),
-         I("ciqual:11017", 20)),
+         I("ciqual:11017", 15)),
         cooked_yield=1.0, kcal_band=(60, 110), serving_g=30),
  Recipe("tkemali", "Tkemali sauce", "Ткемали",
         "fooddb editorial: Georgian sour-plum sauce — plums boiled down with garlic, dill, "
@@ -713,7 +713,7 @@ RECIPES: tuple[Recipe, ...] = (
  Recipe("muhammara", "Muhammara", "Мухаммара",
         "fooddb editorial: Syrian dip — roasted peppers ground with walnuts, bread crumbs, oil and "
         "lemon",
-        (I("bls:G543100", 300), I("bls:H120100", 100), I("bls:B821000", 50), I("bls:Q120000", 40),
+        (I("bls:G543100", 300), I("bls:H120400", 100), I("bls:B821000", 50), I("bls:Q120000", 40),
          I("bls:F601600", 15), I("fdc:170106", 5), I("ciqual:11017", 6)),
         cooked_yield=0.85, kcal_band=(220, 320), serving_g=50),
  Recipe("manakish", "Manakish (za'atar flatbread)", "Манакиш",
@@ -885,7 +885,7 @@ RECIPES: tuple[Recipe, ...] = (
  Recipe("koshari", "Koshari", "Кошари",
         "fooddb editorial: the Egyptian plate — rice, lentils and pasta under tomato sauce with "
         "chickpeas and fried onion",
-        (I("bls:C352032", 150), I("bls:H730132", 80), I("bls:E401032", 60), I("bls:G561100", 120),
+        (I("bls:C352032", 150), I("ciqual:20360", 80), I("bls:E401032", 60), I("bls:G561100", 120),
          I("bls:H720902", 60), I("bls:G480100", 60), I("bls:Q320000", 20), I("bls:G490100", 5),
          I("ciqual:11017", 4)),
         cooked_yield=1.0, kcal_band=(110, 175), serving_g=350),
@@ -899,7 +899,7 @@ RECIPES: tuple[Recipe, ...] = (
         "fooddb editorial: West African fried dough — yeasted sweet batter deep-fried; ~10 % out, "
         "oil in",
         (I("bls:C214200", 250), I("ciqual:18066", 220), I("bls:S111000", 60), I("bls:R459000", 5),
-         I("bls:Q320000", 60)),
+         I("bls:Q320000", 60), I("ciqual:11017", 4)),
         cooked_yield=0.9, kcal_band=(280, 400), serving_g=80),
  Recipe("piri-piri-chicken", "Piri piri chicken", "Курица пири-пири",
         "fooddb editorial: chicken grilled in a chili-lemon-garlic-oil marinade — loses ~30 %; "
@@ -916,7 +916,7 @@ RECIPES: tuple[Recipe, ...] = (
         "fooddb editorial: East African fried dough — coconut-milk dough with sugar and cardamom, "
         "deep-fried; ~10 % out, oil in",
         (I("bls:C214200", 250), I("bls:H154000", 150), I("bls:S111000", 40), I("bls:R459000", 4),
-         I("ciqual:11075", 2), I("bls:Q320000", 50)),
+         I("ciqual:11075", 2), I("bls:Q320000", 50), I("ciqual:11017", 3)),
         cooked_yield=0.85, kcal_band=(330, 450), serving_g=80),
  Recipe("yassa", "Chicken yassa", "Курица ясса",
         "fooddb editorial: chicken marinated in lemon and mustard, stewed with a lot of onion; "
@@ -950,9 +950,8 @@ RECIPES: tuple[Recipe, ...] = (
         (I("bls:F516100", 200), I("ciqual:19593", 300), I("bls:M111300", 100), I("bls:S111000", 20)),
         cooked_yield=1.0, kcal_band=(60, 100), serving_g=250, salted=False),
  Recipe("dal-makhani", "Dal makhani", "Дал макхани",
-        "fooddb editorial: black urad and kidney beans simmered with butter, cream and tomato — "
-        "no urad record states carbohydrate, boiled mung stands in for the urad",
-        (I("bls:H770132", 150), I("bls:H742132", 80), I("bls:Q6A4000", 30), I("bls:M173800", 40),
+        "fooddb editorial: black urad and kidney beans simmered with butter, cream and tomato",
+        (I("fdc:172427", 150), I("ciqual:20503", 80), I("bls:Q6A4000", 30), I("bls:M173800", 40),
          I("bls:G561100", 80), I("bls:R211200", 5), I("bls:G490100", 5), I("ciqual:18066", 200),
          I("ciqual:11017", 4)),
         cooked_yield=0.95, kcal_band=(90, 160), serving_g=250),
@@ -1320,7 +1319,7 @@ RECIPES: tuple[Recipe, ...] = (
  Recipe("poke", "Poke bowl", "Поке",
         "fooddb editorial: the bowl — sushi rice under raw salmon with soy, sesame, avocado and "
         "cucumber",
-        (I("bls:C352032", 200), I("bls:T410100", 100), I("bls:R143000", 20), I("bls:Q230000", 8),
+        (I("bls:C352032", 150), I("bls:T410100", 150), I("bls:R143000", 20), I("bls:Q230000", 8),
          I("bls:F502100", 60), I("bls:G520100", 50), I("bls:G480100", 20), I("fdc:170151", 5)),
         cooked_yield=1.0, kcal_band=(140, 200), serving_g=350),
  Recipe("roll-philadelphia", "Philadelphia roll", "Ролл «Филадельфия»",
@@ -1332,8 +1331,8 @@ RECIPES: tuple[Recipe, ...] = (
  Recipe("buterbrod-maslo", "Bread with butter", "Бутерброд с маслом",
         "fooddb editorial: bread-and-butter — wheat-rye bread with butter, the same as a German "
         "Butterbrot",
-        (I("bls:B251000", 50), I("bls:Q6A4000", 10)),
-        cooked_yield=1.0, kcal_band=(300, 400), serving_g=60),
+        (I("bls:B251000", 40), I("bls:Q6A4000", 10)),
+        cooked_yield=1.0, kcal_band=(300, 400), serving_g=50),
 
 
 )
