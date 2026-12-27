@@ -363,6 +363,30 @@ def test_search_first_result_does_not_depend_on_limit():
     assert first == {1: "fdc:3", 5: "fdc:3", 20: "fdc:3"}
 
 
+def test_a_plain_query_prefers_the_plain_food_to_a_salted_sweetened_or_breaded_one():
+    from fooddb import ingest
+
+    foods = ["Chicken patty, breaded", "Chicken patty, frozen, cooked", "Sprouts, cooked, drained, with salt",
+             "Sprouts, cooked, drained, without salt", "Coconut water, sweetened", "Coconut water, unsweetened",
+             "Peanuts, salted", "Peanuts, unsalted", "Soy milk, chocolate", "Soy milk, unsweetened"]
+    ingest.run("t", "r1", [rec(id=f"fdc:{i}", name=n) for i, n in enumerate(foods, 1)])
+    c = client()
+
+    def first(q):
+        return foods[int(names(c, {"q": q})[0].removeprefix("fdc:")) - 1]
+
+    assert first("chicken patty") == "Chicken patty, frozen, cooked"
+    assert first("sprouts cooked") == "Sprouts, cooked, drained, without salt"
+    assert first("coconut water") == "Coconut water, unsweetened"
+    assert first("peanuts") == "Peanuts, unsalted"
+    assert first("soy milk") == "Soy milk, unsweetened"
+    # Asked for, the variant comes first; the query's case does not matter.
+    assert first("Breaded chicken patty") == "Chicken patty, breaded"
+    assert first("sprouts cooked with salt") == "Sprouts, cooked, drained, with salt"
+    assert first("SALTED peanuts") == "Peanuts, salted"
+    assert first("chocolate soy milk") == "Soy milk, chocolate"
+
+
 def test_search_without_country_is_unchanged():
     from fooddb import ingest
 

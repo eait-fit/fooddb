@@ -1,7 +1,9 @@
 """Finding products: by name, by source record, by barcode. Each returns the products in answer order,
 as `resolve.products` serves them; what a miss means is the caller's (the API's 404, the CLI's exit 1)."""
 
-from sqlalchemy import ColumnElement, Select, and_, case, false, func, literal, literal_column, select, union_all
+import re
+
+from sqlalchemy import ColumnElement, Select, case, false, func, literal, literal_column, select, union_all
 from sqlalchemy.dialects.postgresql import distinct_on
 
 from fooddb import countries, resolve, stems, synonyms
@@ -9,11 +11,12 @@ from fooddb.db import engine, food, food_name, observation, product
 
 CANDIDATES = 20  # name rows ranked per result row before the visibility check
 
-# Whole words that mark a name as a processed variant rather than the plain food (#115). A name
-# carrying one of them loses to a plainer name when the query never asked for it ("Egg, white,
-# dried" for "egg whites", "Babyfood, juice, orange" for "orange").
+# Whole words that mark a name as a processed, salted, sweetened, breaded or flavored variant rather than the
+# plain food (#115, #231). A name carrying one of them loses to a plainer name when the query never asked for it
+# ("Egg, white, dried" for "egg whites", "Chicken patty, breaded" for "chicken patty").
 PROCESSING = ("mix", "mixture", "babyfood", "dried", "powder", "alcoholic",
-              "juice", "nectar", "oil", "flour", "bran", "sugared", "gluten-free")
+              "juice", "nectar", "oil", "flour", "bran", "sugared", "gluten-free",
+              "sweetened", "salted", "with salt", "breaded", "flavored", "chocolate")
 
 
 def _pids(stmt: Select) -> list[int]:
@@ -36,16 +39,12 @@ def _layers(include: str | None) -> ColumnElement[bool]:
     return food.c.layer.in_(resolve.layers_for(include))
 
 
-def _penalty(name: ColumnElement, uq: ColumnElement) -> ColumnElement[int]:
+def _penalty(name: ColumnElement, query: str) -> ColumnElement[int]:
     """How many PROCESSING words a name carries that the query did not ask for (#115). Whole-word
-    match on the unaccented lowercase of both, so "mixture" never counts as "mix" and "nonfat"
-    never as "fat"."""
-    un, q = func.lower(func.f_unaccent(name)), func.lower(uq)
-    pen = literal(0)
-    for word in PROCESSING:
-        pat = f"\\m{word}\\M"
-        pen = pen + case((and_(un.op("~")(pat), q.op("!~")(pat)), 1), else_=0)
-    return pen
+    match on the unaccented lowercase name, so "mixture" never counts as "mix", "unsweetened" never as
+    "sweetened" and "without salt" never as "with salt". One pattern per query: this runs for every match."""
+    words = [w for w in PROCESSING if not re.search(rf"\b{w}\b", query, re.IGNORECASE)]
+    return func.regexp_count(func.lower(func.f_unaccent(name)), f"\\m({'|'.join(words)})\\M")
 
 
 def _rank(cc: str | None) -> ColumnElement[int]:
@@ -103,7 +102,7 @@ def by_name(q: str, include: str | None = None, limit: int = 20, country: str | 
         # f_unaccent on both sides: the query may carry the marks or lack them, so may the name.
         uq, un = func.f_unaccent(variant), func.f_unaccent(name)
         sim = func.word_similarity(uq, un)
-        pen, length = _penalty(name, uq), func.length(name)
+        pen, length = _penalty(name, variant), func.length(name)
         return (select(food.c.id, literal(br).label("br"), sim.label("sim"), pen.label("pen"),
                        length.label("len"), rk.label("rk"))
                 .select_from(source).where(layer, uq.op("<%")(un))
@@ -156,7 +155,7 @@ def _by_stems(q, include, limit, cc, rk, layer, variants) -> list[dict]:
     def best(variant, scored, name, tname, source, br: int, cut: int) -> Select:
         uq, un = func.f_unaccent(scored), func.f_unaccent(name)
         sim = func.word_similarity(uq, un)
-        pen, length = _penalty(name, uq), func.length(name)
+        pen, length = _penalty(name, scored), func.length(name)
         return (select(food.c.id, literal(br).label("br"), sim.label("sim"), pen.label("pen"),
                        length.label("len"), rk.label("rk"))
                 .select_from(source)
