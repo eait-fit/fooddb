@@ -495,3 +495,27 @@ ingredient rows.
 - Consistent headword within a record family: `удильщик`/`rape`,
   `fletán`, `filete ruso` — do not introduce a synonym for one sibling
   (`морской чёрт`, `halibut`, `hamburguesa`).
+
+### Fold-split lessons (same-name-far-kcal batch)
+
+- When records fold into one diary-typed name but mean different foods, the
+  row whose record name carries the distinguishing word keeps it: fresh vs
+  dried dates (`финики свежие`/`dátiles frescos` vs `сушёные`/`secos`), soup
+  vs bouillon (`sopa` vs `caldo de pollo`), jam ≠ compote (`яблочный джем` /
+  `mermelada de manzana`, never `пюре`/`compota`), scorzonera ≠ salsify
+  (`скорцонера`/`salsifí negro`), sole `lenguado` vs flounder `platija` vs
+  plaice `solla`, sapodilla `chicozapote` vs sapote `zapote`, cottage cheese
+  `зернёный творог`, gelatin dessert `желе`/`postre de gelatina` vs powder
+  `желатин`/`gelatina`, salsa dip `сальса`/`salsa mexicana` vs generic
+  `соус`/`salsa`. Same-meaning rows (NFS/average variants, measurement
+  duplicates) keep sharing the name.
+- `Lamb` stays `баранина` broadly, but where a lamb row shares its name with
+  a sheep/mutton row the lamb takes `ягнятина`/`ягнячья`; `hen` (laying or
+  boiling bird) is `курица-несушка` in ru (es `gallina` already covers it).
+- `braised without fat` keeps `без масла` on `тушёный` just as `fried without
+  fat` keeps it on `жареный`.
+- Where the English name is general, the record's own-language name decides
+  (`food_name`, origin `source`): "Casserole, with beef, tomato, sour cream"
+  is `Biff stroganoff` in Norwegian → `бефстроганов`/`ternera stroganoff`;
+  "Pork sausage, saveloy type" is `Kødpølse … pålæg` in Danish →
+  `колбаса варёная`, not `сосиски`.

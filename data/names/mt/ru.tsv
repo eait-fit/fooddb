@@ -1767,7 +1767,7 @@ bls:G780400	Lima bean/butter bean, mature	фасоль лима спелая
 bls:G780432	Lima bean/butter bean, mature, boiled	фасоль лима спелая варёная
 bls:G850100	Cream of vegetable soup instant powder	суп-пюре овощной порошковый
 bls:G850132	Cream of vegetable soup, made from instant powder and water	суп-пюре овощной из порошка
-bls:G860192	Fried onions (ready-made product)	лук жареный готовый
+bls:G860192	Fried onions (ready-made product)	лук жареный хрустящий
 bls:G880402	Bean green, lactic acid fermented, drained	фасоль стручковая квашеная слитая
 bls:G880602	Mixed pickles, drained	овощи маринованные ассорти слитые
 bls:G890702	Gherkin lactic acid fermented, drained	огурцы квашеные слитые
@@ -3584,7 +3584,7 @@ bls:U013172	Beef patty, grilled	котлета говяжья на гриле
 bls:U013182	Beef patty, fried without fat (pan)	котлета говяжья жареная без масла
 bls:U020100	Pork mince, raw	фарш свиной сырой
 bls:U020132	Pork mince, boiled	фарш свиной варёный
-bls:U020142	Pork mince, braised without fat	фарш свиной тушёный
+bls:U020142	Pork mince, braised without fat	фарш свиной тушёный без масла
 bls:U020162	Pork mince, fried without fat (oven)	фарш свиной запечённый
 bls:U020182	Pork mince, fried without fat (pan)	фарш свиной жареный без масла
 bls:U020200	Pork mince, deep-frozen	фарш свиной замороженный
@@ -3822,7 +3822,7 @@ bls:U421242	Veal loin, deep-frozen, braised without fat	телячья коре�
 bls:U421262	Veal loin, deep-frozen, fried without fat (oven)	телячья корейка из заморозки запечённая
 bls:U432100	Veal scrag raw	телячья шея сырая
 bls:U432132	Veal scrag boiled	телячья шея варёная
-bls:U432142	Veal scrag braised without fat	телячья шея тушёная
+bls:U432142	Veal scrag braised without fat	телячья шея тушёная без масла
 bls:U432162	Veal scrag fried without fat (oven)	телячья шея запечённая
 bls:U432200	Veal scrag deep-frozen	телячья шея замороженная
 bls:U432232	Veal scrag deep-frozen, boiled	телячья шея из заморозки варёная
@@ -3840,7 +3840,7 @@ bls:U452700	Veal breast, raw cured, smoked	телячья грудинка со�
 bls:U452800	Veal breast, raw cured	телячья грудинка солёная сырая
 bls:U461100	Veal shoulder, raw	телячья лопатка сырая
 bls:U461132	Veal shoulder, boiled	телячья лопатка варёная
-bls:U461142	Veal shoulder, braised without fat	телячья лопатка тушёная
+bls:U461142	Veal shoulder, braised without fat	телячья лопатка тушёная без масла
 bls:U461162	Veal shoulder, fried without fat (oven)	телячья лопатка запечённая
 bls:U461200	Veal shoulder, deep-frozen	телячья лопатка замороженная
 bls:U461232	Veal shoulder, deep-frozen, boiled	телячья лопатка из заморозки варёная
@@ -5914,7 +5914,7 @@ bls:X5A8050	Tofu vegan breaded, fried	тофу веганский в панир�
 bls:X5A9000	Carrots boiled	варёная морковь
 bls:X5A9010	Kohlrabi boiled, vegetarian filled with cream cheese and peas	кольраби варёная фаршированная сливочным сыром и горошком
 bls:X5A9020	Swede stewed, with bacon	брюква тушёная с беконом
-bls:X5A9030	Fried onions	лук жареный хрустящий
+bls:X5A9030	Fried onions	лук жареный
 bls:X5A9040	Beetroot stewed	тушёная свёкла
 bls:X5A9050	Celeriac boiled (with lemon juice and salt)	сельдерей корневой варёный
 bls:X5B1000	Vegetable-potato-fish purree, with carrots and salmon (without salt, suitable as baby food)	пюре овощное с картофелем и рыбой, с морковью и лососем, без соли, для прикорма
@@ -7564,7 +7564,7 @@ ciqual:13007	Black currant, raw	смородина чёрная
 ciqual:13008	Cherry, flesh and skin, pitted, raw	черешня
 ciqual:13009	Lemon, flesh without skin, without seeds, raw	лимон
 ciqual:13010	Quince, raw	айва
-ciqual:13011	Date, flesh and skin, pitted, dried	финики
+ciqual:13011	Date, flesh and skin, pitted, dried	финики сушёные
 ciqual:13012	Fig, raw	инжир свежий
 ciqual:13013	Fig, dried	инжир сухой
 ciqual:13014	Strawberry, raw	клубника
@@ -9847,8 +9847,8 @@ ciqual:34003	Rabbit, wild, meat, raw	кролик дикий сырой
 ciqual:34004	Rabbit, wild, meat, cooked	кролик дикий приготовленный
 ciqual:34500	Frog, leg, raw	лягушачьи лапки сырые
 ciqual:34501	Frog, leg, grilled/pan-fried without added fat	лягушачьи лапки жареные без масла
-ciqual:36000	Hen, meat and skin, raw	курица с кожей сырая
-ciqual:36001	Hen, meat, raw	курица сырая
+ciqual:36000	Hen, meat and skin, raw	курица-несушка с кожей сырая
+ciqual:36001	Hen, meat, raw	курица-несушка сырая
 ciqual:36002	Chicken, leg, meat and skin, raw	окорочок куриный с кожей сырой
 ciqual:36003	Chicken, meat, raw	цыплёнок сырой
 ciqual:36004	Chicken, leg, meat and skin, roasted/baked	окорочок куриный с кожей запечённый
@@ -9856,7 +9856,7 @@ ciqual:36005	Chicken, meat and skin, roasted/baked	цыплёнок с коже�
 ciqual:36006	Chicken leg, meat, roasted/baked	окорочок куриный запечённый
 ciqual:36007	Chicken, white race, meat and skin, raw	цыплёнок белый с кожей сырой
 ciqual:36008	Chicken, free-range, meat and skin, raw	цыплёнок фермерский с кожей сырой
-ciqual:36014	Hen, leg, raw	окорочок куриный сырой
+ciqual:36014	Hen, leg, raw	окорочок курицы-несушки сырой
 ciqual:36016	Chicken, meat and skin, raw	цыплёнок с кожей сырой
 ciqual:36017	Chicken, breast, without skin, raw	куриное филе без кожи сырое
 ciqual:36018	Chicken, breast, without skin, grilled/pan-fried	куриное филе без кожи жареное
@@ -11134,7 +11134,7 @@ cofid:12-537	Cheese spread, plain, reduced fat	сырная паста нежи�
 cofid:12-538	Cheese, spreadable, medium fat, soft, white	сливочный сыр средней жирности
 cofid:12-539	Cheese, cottage, plain	творог зернёный
 cofid:12-540	Cheese spread, plain	сырная паста
-cofid:12-541	Cheese, spreadable, soft white, low fat	сливочный сыр нежирный
+cofid:12-541	Cheese, spreadable, soft white, low fat	сыр творожный нежирный
 cofid:12-542	Cheesecake, fruit, individual	чизкейк фруктовый
 cofid:12-543	Custard, ready to eat, canned and tetra-pak	заварной крем готовый
 cofid:12-544	Cream substitute, single	заменитель сливок нежирный
@@ -11683,7 +11683,7 @@ cofid:14-079	Damsons, stewed with sugar	терн тушёный с сахаро�
 cofid:14-080	Damsons, stewed with sugar, weighed with stones	терн тушёный с сахаром и косточкой
 cofid:14-081	Damsons, stewed without sugar	терн тушёный без сахара
 cofid:14-082	Damsons, stewed without sugar, weighed with stones	терн тушёный без сахара с косточкой
-cofid:14-083	Dates, raw, flesh and skin	финики
+cofid:14-083	Dates, raw, flesh and skin	финики свежие
 cofid:14-084	Dates, raw, flesh and skin, weighed with stones	финики с косточкой
 cofid:14-087	Dried mixed fruit	ассорти сухофруктов
 cofid:14-088	Durian, flesh only	дуриан
@@ -21838,7 +21838,7 @@ fdc:2705743	Queso Anejo, aged Mexican cheese	сыр кесо аньехо
 fdc:2705744	Queso Asadero	сыр кесо асадеро
 fdc:2705745	Queso Fresco	сыр кесо фреско
 fdc:2705746	Queso cotija	сыр котиха
-fdc:2705747	Cheese, cottage, NFS	творог
+fdc:2705747	Cheese, cottage, NFS	зернёный творог
 fdc:2705748	Cheese, cottage, creamed, large or small curd	творог зернёный
 fdc:2705749	Cottage cheese, farmer's	творог деревенский
 fdc:2705750	Cheese, Ricotta	сыр рикотта
@@ -27293,7 +27293,7 @@ frida:1229	Chicken, flesh and skin, battered, deepfried	курица с коже
 frida:1230	Egg, chicken, yolk, raw	желток яичный сырой
 frida:1232	Beef, meat, approx. 25 % fat, raw	говядина 25 % жирности сырая
 frida:1233	Beef, brisket, posterior part, raw	грудинка говяжья брюшная часть сырая
-frida:1234	Lamb, meat, average values, raw	баранина сырая
+frida:1234	Lamb, meat, average values, raw	ягнятина сырая
 frida:1235	Cheese, Camembert, 45 % fidm.	сыр камамбер 45 % жира в сухом веществе
 frida:1236	Chicken, flesh and skin, deepfried	курица с кожей жареная во фритюре
 frida:1237	Beef, brisket, middle part, raw	грудинка говяжья средняя часть сырая
@@ -27316,7 +27316,7 @@ frida:1261	Beef, flank, raw	пашина говяжья сырая
 frida:1262	Tomato ketchup, bottled	кетчуп томатный
 frida:1265	Milk, whole, 3.5, (UHT), % fat	молоко цельное 3,5 % ультрапастеризованное
 frida:1266	Milk, whole, organic, 3.5 % fat	молоко цельное органическое 3,5 %
-frida:1268	Lamb, loin, raw	баранья корейка сырая
+frida:1268	Lamb, loin, raw	ягнячья корейка сырая
 frida:1269	Pork, meat, approx. 32 % fat, raw	свинина 32 % жирности сырая
 frida:1270	Yoghurt with strawberries	йогурт клубничный
 frida:1271	Rice, parboiled, raw	рис пропаренный сырой
@@ -27968,7 +27968,7 @@ frida:4	Potato, raw	картофель
 frida:40	Currant, red, raw	смородина красная
 frida:403	Apricot, canned, light syrup pack	абрикосы консервированные в лёгком сиропе
 frida:404	Gherkin, pickled	корнишоны маринованные
-frida:406	Pork sausage, saveloy type, low fat	колбаса свиная нежирная
+frida:406	Pork sausage, saveloy type, low fat	колбаса варёная свиная нежирная
 frida:407	Grape juice	сок виноградный
 frida:408	Crayfish, raw	раки
 frida:409	Corn starch	крахмал кукурузный
@@ -28225,7 +28225,7 @@ frida:704	Coconut meat, desiccated	кокосовая стружка сушён�
 frida:707	Sweetbread, lamb, raw	тимус бараний сырой
 frida:708	Chicken, hen, flesh only	кура без кожи сырая
 frida:709	Currant, red, jelly	желе из красной смородины
-frida:71	Lamb, leg, unspecified , raw	баранья нога сырая
+frida:71	Lamb, leg, unspecified , raw	ягнячья нога сырая
 frida:711	Halibut, atlantic, raw	палтус белокорый сырой
 frida:712	Liver, broiler or fryer, raw	печень куриная сырая
 frida:713	Trout, raw	форель морская
@@ -28681,13 +28681,13 @@ matvaretabellen:02.039	Egg white, boiled	белок яичный варёный
 matvaretabellen:02.040	Egg yolk, boiled	желток яичный варёный
 matvaretabellen:03.001	Duck, meat and skin, raw	утка с кожей сырая
 matvaretabellen:03.002	Goose, meat and skin, raw	гусь с кожей сырой
-matvaretabellen:03.003	Hen, meat and skin, raw	курица с кожей сырая
+matvaretabellen:03.003	Hen, meat and skin, raw	курица-несушка с кожей сырая
 matvaretabellen:03.004	Turkey, meat and skin, raw	индейка с кожей сырая
 matvaretabellen:03.005	Turkey, with skin, roasted	индейка с кожей запечённая
 matvaretabellen:03.006	Chicken, with skin, raw	цыплёнок с кожей сырой
 matvaretabellen:03.007	Chicken, with skin, roasted	цыплёнок с кожей запечённый
 matvaretabellen:03.008	Ptarmigan, meat, raw	куропатка белая сырая
-matvaretabellen:03.014	Lamb, leg, for roast, raw	баранья нога сырая
+matvaretabellen:03.014	Lamb, leg, for roast, raw	ягнячья нога сырая
 matvaretabellen:03.029	Lamb, leg, cured, dried, smoked	фенолор
 matvaretabellen:03.031	Mutton, for stewing, cured, raw	баранина малосолёная сырая
 matvaretabellen:03.033	Whale, raw	китовое мясо сырое
@@ -28761,7 +28761,7 @@ matvaretabellen:03.199	Sausage, grill, lean	сосиски для гриля п�
 matvaretabellen:03.202	Sausage, bologna, lean	сервелат постный
 matvaretabellen:03.204	Turkey, breast, without skin, raw	филе грудки индейки без кожи сырое
 matvaretabellen:03.205	Chicken, fillet, without skin, raw	куриное филе без кожи сырое
-matvaretabellen:03.206	Hen, with skin, boiled	курица с кожей варёная
+matvaretabellen:03.206	Hen, with skin, boiled	курица-несушка с кожей варёная
 matvaretabellen:03.208	Pork, inside round, raw	свинина внутренний окорок сырой
 matvaretabellen:03.209	Pork, tenderloin, raw	вырезка свиная сырая
 matvaretabellen:03.210	Pork, striploin, raw	свинина стриплойн сырая
@@ -28773,14 +28773,14 @@ matvaretabellen:03.215	Lamb, shoulder, for roast, raw	баранья лопат�
 matvaretabellen:03.218	Lamb, for mutton and cabbage stew (Fårikål), raw	баранина для форикол сырая
 matvaretabellen:03.219	Beef, roast of nuckle, raw	говядина круглая на жаркое сырая
 matvaretabellen:03.221	Beef, clod (shoulder), for roast, without bone, raw	говядина лопаточная на жаркое без кости сырая
-matvaretabellen:03.224	Hen, fillet, raw	филе курицы без кожи сырое
+matvaretabellen:03.224	Hen, fillet, raw	филе курицы-несушки без кожи сырое
 matvaretabellen:03.225	Chicken, leg (thigh and drumstick), with skin, raw	окорочок куриный с кожей сырой
 matvaretabellen:03.231	Duck, without skin, raw	утка без кожи сырая
 matvaretabellen:03.232	Duck, without skin, roasted	утка без кожи запечённая
 matvaretabellen:03.233	Duck, with skin, roasted	утка с кожей запечённая
 matvaretabellen:03.234	Goose, with skin, roasted	гусь с кожей запечённый
-matvaretabellen:03.236	Hen, fillet, boiled	филе курицы варёное
-matvaretabellen:03.237	Hen, without skin, raw	курица без кожи сырая
+matvaretabellen:03.236	Hen, fillet, boiled	филе курицы-несушки варёное
+matvaretabellen:03.237	Hen, without skin, raw	курица-несушка без кожи сырая
 matvaretabellen:03.239	Turkey, without skin, raw	индейка без кожи сырая
 matvaretabellen:03.240	Turkey, without skin, roasted	индейка без кожи запечённая
 matvaretabellen:03.241	Turkey breast, without skin, roasted	грудка индейки без кожи запечённая
@@ -28872,7 +28872,7 @@ matvaretabellen:03.462	Chili con carne	чили кон карне
 matvaretabellen:03.463	Pasta bolognese	паста болоньезе
 matvaretabellen:03.464	Bidos, home-made	бидос домашний
 matvaretabellen:03.465	Shephards' pie	пастуший пирог
-matvaretabellen:03.466	Hen stew, home-made	фрикасе куриное домашнее
+matvaretabellen:03.466	Hen stew, home-made	фрикасе из курицы-несушки домашнее
 matvaretabellen:03.467	Sausages, with bun	сосиски в тесте
 matvaretabellen:03.469	Liver paste, coarse, Danish type	паштет печёночный грубый датский
 matvaretabellen:03.470	Liver paste, unspecified	паштет печёночный
@@ -29116,7 +29116,7 @@ matvaretabellen:04.372	Sushi, nigiri, scallops	нигири с гребешко�
 matvaretabellen:04.373	Caviar, polar	кавиар полярный
 matvaretabellen:04.374	Lobster tail, in brine, drained	хвост лангустина в рассоле слитый
 matvaretabellen:04.375	Salmon spread, with spring onion and lemon	паста из лосося с зелёным луком и лимоном
-matvaretabellen:04.378	Mackerel fillet, in tomato sauce, canned	скумбрия в томатном соусе консервированная
+matvaretabellen:04.378	Mackerel fillet, in tomato sauce, canned	филе скумбрии в томатном соусе консервированное
 matvaretabellen:04.379	Fish dish, with white sauce, vegetables and potatoes	плюккифиск
 matvaretabellen:04.380	Cusk, tusk, simmered	бросме варёный
 matvaretabellen:04.381	Cusk, tusk, roasted	бросме запечённый
@@ -29646,7 +29646,7 @@ matvaretabellen:06.106	Wok mix, classic	смесь для вок классич�
 matvaretabellen:06.107	Almonds	миндаль
 matvaretabellen:06.108	Ginger, root, raw	имбирь свежий
 matvaretabellen:06.109	Jerusalem artichoke, raw	топинамбур сырой
-matvaretabellen:06.110	Salsify, black, raw	козлобородник сырой
+matvaretabellen:06.110	Salsify, black, raw	скорцонера сырая
 matvaretabellen:06.111	Basil, fresh	базилик свежий
 matvaretabellen:06.112	Fennel, raw	фенхель сырой
 matvaretabellen:06.113	Scallion, spring onion, raw	лук зелёный свежий
@@ -29844,7 +29844,7 @@ matvaretabellen:06.523	Apricots, dried	курага
 matvaretabellen:06.524	Avocado, raw	авокадо
 matvaretabellen:06.525	Banana, raw	банан
 matvaretabellen:06.526	Clementine, raw	клементин
-matvaretabellen:06.527	Dates, dried	финики
+matvaretabellen:06.527	Dates, dried	финики сушёные
 matvaretabellen:06.528	Grapes, raw	виноград
 matvaretabellen:06.529	Apple, Norwegian, raw	яблоко норвежское
 matvaretabellen:06.530	Apples, canned	яблоки консервированные
@@ -30046,9 +30046,9 @@ matvaretabellen:06.798	Raspberry jam, frozen	джем из малины замо
 matvaretabellen:06.799	Raspberry jam, with less sugar	джем из малины с пониженным сахаром
 matvaretabellen:06.800	Raspberry jam, without added sugar	джем из малины без добавленного сахара
 matvaretabellen:06.801	Raspberry jam	джем из малины
-matvaretabellen:06.802	Apple jam, with less sugar	яблочное пюре с пониженным сахаром
-matvaretabellen:06.803	Apple jam, without added sugar	яблочное пюре без добавленного сахара
-matvaretabellen:06.804	Apple jam	яблочное пюре
+matvaretabellen:06.802	Apple jam, with less sugar	яблочный джем с пониженным сахаром
+matvaretabellen:06.803	Apple jam, without added sugar	яблочный джем без добавленного сахара
+matvaretabellen:06.804	Apple jam	яблочный джем
 matvaretabellen:06.805	Strawberry jam, frozen	джем из клубники замороженный
 matvaretabellen:06.806	Strawberry jam, with less sugar	джем из клубники с пониженным сахаром
 matvaretabellen:06.807	Strawberry jam, without added sugar	джем из клубники без добавленного сахара
