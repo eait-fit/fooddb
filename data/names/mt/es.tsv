@@ -3117,7 +3117,7 @@ bls:T107172	Mackerel grilled	caballa a la brasa
 bls:T107182	Mackerel fried without fat (pan)	caballa a la plancha
 bls:T107600	Mackerel smoked	caballa ahumada
 bls:T107702	Mackerel in oil, canned, drained	caballa en aceite en conserva escurrida
-bls:T107902	Mackerel canned, drained	caballa en conserva escurrida
+bls:T107902	Mackerel canned, drained	caballa al natural en conserva escurrida
 bls:T113902	Herring fillet rolled, pickled, canned, drained	rollmops en escabeche en conserva escurrido
 bls:T118100	Atlantic horse mackerel raw	jurel crudo
 bls:T118152	Atlantic horse mackerel stewed	jurel estofado
@@ -8667,7 +8667,7 @@ ciqual:21004	Sheep, foot, raw	patas de carnero crudas
 ciqual:21005	Sheep, head, raw	cabeza de carnero cruda
 ciqual:21006	Mutton, leg, raw	pierna de carnero cruda
 ciqual:21007	Mutton, leg, roasted/baked	pierna de carnero asada
-ciqual:21500	Lamb, cutlet, raw	chuletas de cordero de palo crudas
+ciqual:21500	Lamb, cutlet, raw	chuletas de palo de cordero crudas
 ciqual:21501	Lamb cutlet, grilled/pan-fried	chuletas de cordero a la plancha
 ciqual:21502	Lamb, leg, raw	pierna de cordero cruda
 ciqual:21503	Lamb, leg, roasted/baked	pierna de cordero asada
@@ -9301,7 +9301,7 @@ ciqual:25999	Anchovy, fillets, rolled with capers, salted, in oil, semi-preserve
 ciqual:26000	Anchovy, fillets, marinated in oil, semi-preserved, drained	anchoas marinadas en aceite
 ciqual:26001	American bass, raw	róbalo crudo
 ciqual:26002	European plaice, breaded, fried	solla empanada frita
-ciqual:26003	European plaice, steamed	platija al vapor
+ciqual:26003	European plaice, steamed	solla al vapor
 ciqual:26004	Lump roe, semi-preserved	huevas de lumpo
 ciqual:26005	Caviar, semi-preserved	caviar
 ciqual:26006	Alaska pollock, raw	abadejo de Alaska crudo
@@ -9347,7 +9347,7 @@ ciqual:26048	Hake, fillet, frozen, raw	merluza filete congelado crudo
 ciqual:26051	Mackerel, raw	caballa cruda
 ciqual:26052	Ray, raw	raya cruda
 ciqual:26053	Tuna, raw	atún crudo
-ciqual:26055	European plaice, raw	platija cruda
+ciqual:26055	European plaice, raw	solla cruda
 ciqual:26056	Cod roe, smoked, semi-preserved	huevas de bacalao ahumadas
 ciqual:26057	Common dab, raw	limanda nórdica cruda
 ciqual:26058	Common sole, raw	lenguado crudo
@@ -12397,7 +12397,7 @@ cofid:16-377	Haddock, flesh only, steamed	eglefino al vapor
 cofid:16-378	Pollock, Alaskan, flesh only, raw	abadejo de Alaska crudo
 cofid:16-379	Lemon sole, flesh only, raw	mendo limón crudo
 cofid:16-380	Lemon sole, flesh only, grilled	mendo limón a la parrilla
-cofid:16-381	Plaice, flesh only, raw	platija cruda
+cofid:16-381	Plaice, flesh only, raw	solla cruda
 cofid:16-382	Pangasius, flesh only, raw	pangasius crudo
 cofid:16-383	Coley, flesh only, raw	carbonero crudo
 cofid:16-384	Prawns, standard, purchased cooked	gambas cocidas compradas
@@ -12419,7 +12419,7 @@ cofid:16-399	Tuna, flesh only, raw	atún crudo
 cofid:16-400	Tuna, flesh only, baked	atún al horno
 cofid:16-401	Sardines, flesh only, raw	sardinas crudas
 cofid:16-402	Haddock, flesh only, smoked, poached	eglefino ahumado escalfado
-cofid:16-403	Plaice, in breadcrumbs, baked	platija empanada al horno
+cofid:16-403	Plaice, in breadcrumbs, baked	solla empanada al horno
 cofid:16-404	Calamari, coated in batter, baked	calamares rebozados al horno
 cofid:16-405	Fish fingers, cod, grilled/baked	palitos de bacalao a la parrilla o al horno
 cofid:16-406	Fish fingers, salmon, grilled/baked	palitos de salmón a la parrilla o al horno
@@ -12448,8 +12448,8 @@ cofid:16-430	Coley, flesh only, grilled	carbonero a la parrilla
 cofid:16-431	Coley, flesh only, poached	carbonero escalfado
 cofid:16-432	Pangasius, flesh only, baked	pangasius al horno
 cofid:16-433	Pangasius, flesh only, poached	pangasius escalfado
-cofid:16-434	Plaice, flesh only, baked	platija al horno
-cofid:16-435	Plaice, flesh only, steamed	platija al vapor
+cofid:16-434	Plaice, flesh only, baked	solla al horno
+cofid:16-435	Plaice, flesh only, steamed	solla al vapor
 cofid:16-436	Pollock, Alaskan, flesh only, baked	abadejo de Alaska al horno
 cofid:16-437	Pollock, Alaskan, flesh only, steamed	abadejo de Alaska al vapor
 cofid:16-438	Sardines, flesh only, grilled	sardinas a la parrilla
@@ -12494,7 +12494,7 @@ cofid:16-476	Kippers, flesh only, grilled, fillets weighed with bones and skin	a
 cofid:16-477	Sole, flesh only, grilled, fillets weighed with skin	lenguado a la parrilla con piel
 cofid:16-478	Lemon sole, flesh only, steamed	mendo limón al vapor
 cofid:16-479	Mackerel, flesh only, grilled, fillets weighed with bones and skin	caballa a la parrilla con huesos y piel
-cofid:16-480	Plaice, flesh only, steamed, fillets weighed with bones and skin	platija al vapor con huesos y piel
+cofid:16-480	Plaice, flesh only, steamed, fillets weighed with bones and skin	solla al vapor con huesos y piel
 cofid:16-481	Prawns, king, purchased cooked, weighed with shells	gambones cocidos comprados con cáscara
 cofid:16-482	Prawns, standard, dried	gambas secas estándar
 cofid:16-483	Salmon, farmed, flesh only, steamed, fillets weighed with bones and skin	salmón de piscifactoría al vapor con huesos y piel
@@ -12512,9 +12512,9 @@ cofid:16-494	Haddock, flesh only, smoked, steamed, weighed with bones and skin	e
 cofid:16-495	Haddock, in batter, fried in retail blend oil	eglefino rebozado frito en mezcla de aceites comercial
 cofid:16-496	Lemon sole, flesh only, steamed, weighed with bones and skin	mendo limón al vapor con huesos y piel
 cofid:16-497	Mussels, raw	mejillones crudos
-cofid:16-498	Plaice, in batter, fried in blended oil	platija rebozada frita en mezcla de aceites
-cofid:16-499	Plaice, in batter, fried in retail blend oil	platija rebozada frita en mezcla de aceites comercial
-cofid:16-500	Plaice, in batter, fried in sunflower oil	platija rebozada frita en aceite de girasol
+cofid:16-498	Plaice, in batter, fried in blended oil	solla rebozada frita en mezcla de aceites
+cofid:16-499	Plaice, in batter, fried in retail blend oil	solla rebozada frita en mezcla de aceites comercial
+cofid:16-500	Plaice, in batter, fried in sunflower oil	solla rebozada frita en aceite de girasol
 cofid:16-501	Coley, flesh only, steamed, weighed with bones and skin	carbonero al vapor con huesos y piel
 cofid:17-001	Butteroil, unsalted	manteca de mantequilla sin sal
 cofid:17-002	Cocoa butter	manteca de cacao
@@ -22339,12 +22339,12 @@ fdc:2706244	Fish, cod, fried	bacalao frito
 fdc:2706245	Fish, cod, steamed	bacalao al vapor
 fdc:2706246	Fish, croaker	corvina
 fdc:2706247	Fish, eel	anguila
-fdc:2706248	Fish, flounder, NFS	lenguado
-fdc:2706249	Fish, flounder, baked or broiled	lenguado al horno
-fdc:2706250	Fish, flounder, grilled	lenguado a la parrilla
-fdc:2706251	Fish, flounder, baked or broiled, coated	lenguado al horno empanado
+fdc:2706248	Fish, flounder, NFS	platija
+fdc:2706249	Fish, flounder, baked or broiled	platija al horno
+fdc:2706250	Fish, flounder, grilled	platija a la parrilla
+fdc:2706251	Fish, flounder, baked or broiled, coated	platija al horno empanada
 fdc:2706252	Fish, flounder, fried	platija frita
-fdc:2706253	Fish, flounder, steamed	lenguado al vapor
+fdc:2706253	Fish, flounder, steamed	platija al vapor
 fdc:2706254	Fish, haddock, NFS	eglefino
 fdc:2706255	Fish, haddock, baked or broiled	eglefino al horno
 fdc:2706256	Fish, haddock, grilled	eglefino a la parrilla
@@ -22653,7 +22653,7 @@ fdc:2706558	Shrimp and noodles with cheese sauce	gambas con fideos en salsa de q
 fdc:2706559	Shrimp and noodles with tomato sauce	gambas con fideos en salsa de tomate
 fdc:2706560	Tuna cake or patty	croqueta de atún
 fdc:2706561	Clam cake or patty	croqueta de almejas
-fdc:2706562	Flounder with crab stuffing	lenguado relleno de cangrejo
+fdc:2706562	Flounder with crab stuffing	platija rellena de cangrejo
 fdc:2706563	Lobster with bread stuffing, baked	bogavante relleno de pan al horno
 fdc:2706564	Clams Casino	almejas casino
 fdc:2706565	Shrimp, cake or patty	croqueta de gambas
@@ -29646,7 +29646,7 @@ matvaretabellen:06.106	Wok mix, classic	mezcla para wok clásica
 matvaretabellen:06.107	Almonds	almendras
 matvaretabellen:06.108	Ginger, root, raw	jengibre fresco
 matvaretabellen:06.109	Jerusalem artichoke, raw	alcachofa de Jerusalén cruda
-matvaretabellen:06.110	Salsify, black, raw	salsifí negro crudo
+matvaretabellen:06.110	Salsify, black, raw	escorzonera cruda
 matvaretabellen:06.111	Basil, fresh	albahaca fresca
 matvaretabellen:06.112	Fennel, raw	hinojo crudo
 matvaretabellen:06.113	Scallion, spring onion, raw	cebolleta fresca
