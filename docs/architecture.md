@@ -852,11 +852,11 @@ The resolver picks one value per product and nutrient (`resolve.py:32`):
       value wins over an FDC value from many years earlier.
    3. **Agreement.** The value that the most distinct sources agree with wins. Two values agree
       when they differ by 5 % or less, or by 0.5 or less in the unit of the nutrient
-      (`resolve.py:20`). Two records of one source count as one source. Thus `fdc` and `off`
+      (`resolve.py:28`). Two records of one source count as one source. Thus `fdc` and `off`
       that agree outvote a `label` value that is alone, unless a reviewer approved that value. Only values of one nutrient code are
       compared. A `CHOAVL` value is not a vote for or against a `CHOCDF` value.
    4. **Trust rank.** `brand`, then `label`, then the composition tables, then `off`
-      (`resolve.py:20`). `fdc`, `bls`, `ciqual`, `cofid`, `fineli`, `frida`, `matvaretabellen`, `mext` and `tfda` share one rank. Thus a
+      (`resolve.py:19`). `fdc`, `bls`, `ciqual`, `cofid`, `fineli`, `frida`, `matvaretabellen`, `mext` and `tfda` share one rank. Thus a
       table value wins over a crowd value, and between two tables the newer value wins.
    5. **Newest value**, then the smallest value, so that the result is always the same.
 
@@ -878,7 +878,7 @@ values do not take part.
 
 Each product has an `attribution` list (`resolve.py:146`). It has one entry for each source of a
 served field whose licence asks for attribution: BLS, CIQUAL, CoFID, Fineli, Frida, Matvaretabellen, MEXT and TFDA. Each entry
-has the source, the licence and the text to show (`resolve.py:146`).
+has the source, the licence and the text to show (`resolve.py:124`).
 
 Each product also carries `names` (`resolve.py:164`): the names of the record that gives the main
 name, in the languages `food_name` holds for it, one per language with its `origin` and `licence`
