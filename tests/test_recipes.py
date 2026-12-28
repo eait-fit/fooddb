@@ -290,6 +290,8 @@ MACROS = {
     "bls:Q830000": (900, 100, 0), "bls:R143000": (66, 0.88, 5.47), "bls:R211200": (48, 0.75, 6.8),
     "bls:V414142": (205, 11.39, 0), "ciqual:11017": (0, 0, 0), "ciqual:18066": (0, 0, 0),
     "ciqual:19860": (103, 8.16, 3.73), "fdc:171304": (97, 5, 3.98),
+    # The bases of the first formulations, so that going back to them fails on the values.
+    "bls:V413132": (128, 3.9, 0), "ciqual:19593": (50.1, 1.68, 4.26),
 }
 
 

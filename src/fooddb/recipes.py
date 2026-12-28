@@ -1049,7 +1049,7 @@ RECIPES: tuple[Recipe, ...] = (
  Recipe("labneh", "Labneh", "Лабне",
         "fooddb editorial: whole-milk yogurt strained to a soft cheese. The whey takes most of the lactose "
         "with it, so the dish starts from strained and Greek-style yogurt, half each, pressed by another fifth: "
-        "fat and protein as in whole-milk yogurt drained to ~40 % of its weight, lactose as in the yogurt",
+        "fat as in whole-milk yogurt drained to ~40 % of its weight, protein a little lower, lactose as in the yogurt",
         (I("fdc:171304", 500), I("ciqual:19860", 500), I("ciqual:11017", 8)),
         cooked_yield=0.8, kcal_band=(110, 170), serving_g=100),
  # ── Spanish set ──
