@@ -81,6 +81,47 @@ def test_export_keeps_the_off_layer_out_unless_asked(monkeypatch):
     assert "ODbL" not in client().get("/v1/snapshots/2026-10-01/export").text
 
 
+def test_export_line_carries_the_naming_records_other_language_names(monkeypatch, tmp_path):
+    """#241: `names` — the names of the record that gives `name.record`, one per language,
+    `source` before `mt`, each with its origin and licence. `{}` when the record has none.
+    The REST reads return the same shape, so they carry it too."""
+    from fooddb import ingest
+    from fooddb.names import load_mt
+    from tests.test_db import merge
+
+    ingest.run("t", "r1", [
+        rec(names={"de": "Hummus, Kichererbsen"}),  # source-stated, under the record's licence
+        rec(id="fdc:2", name="Hummus, commercial", names={"de": "Nicht serviert"}),
+        rec(id="fdc:3", name="Lentils, raw", values={"ENERC_KCAL": 352.0}),
+    ])
+    (tmp_path / "ru.tsv").write_text("fdc:1\tHummus, commercial\tхумус\n", encoding="utf-8")
+    (tmp_path / "de.tsv").write_text("fdc:1\tHummus, commercial\tMaschineller Name\n", encoding="utf-8")
+    assert load_mt(tmp_path) == {"ru": 1, "de": 1}
+    build_on(monkeypatch, "2026-10-01")
+    merge("fdc:1", "fdc:2")  # one product, two records: only the naming one's names are served
+
+    items = sorted(export("2026-10-01"), key=lambda p: p["id"])
+    merged, plain = items if items[0]["name"]["record"] == "fdc:1" else items[::-1]
+    assert merged["name"]["record"] == "fdc:1" and sorted(merged["records"]) == ["fdc:1", "fdc:2"]
+    assert merged["names"] == {
+        "de": {"value": "Hummus, Kichererbsen", "origin": "source", "licence": "CC0-1.0"},
+        "ru": {"value": "хумус", "origin": "mt", "licence": "AGPL-3.0"},
+    }
+    assert plain["names"] == {}
+    assert rest(merged["id"])["names"] == merged["names"]
+
+
+def test_export_line_has_no_names_when_the_naming_record_has_none(monkeypatch):
+    """#241: `names` is `{}` — no key disappears — when the record that names the product
+    states no other-language name and no agent-written one exists."""
+    from fooddb import ingest
+
+    ingest.run("t", "r1", [rec()])
+    build_on(monkeypatch, "2026-10-01")
+    [p] = export("2026-10-01")
+    assert p["names"] == {} and p["name"]["value"] == "Hummus, commercial"
+
+
 def test_export_etag_tracks_the_build_and_gzip_on_request(monkeypatch):
     from fooddb import ingest
 
@@ -160,7 +201,9 @@ def legacy_products(pids: list[int], include: str | None, day: date, conn) -> li
                 "value": float(v["value_per_100"]), "unit": v["unit"], "basis": v["basis"],
                 "source": v["source"], "licence": v["licence"], "observed_at": v["observed_at"],
             }
+    other_names = resolve.names([p["name"]["record"] for p in by_pid.values() if p["name"]], conn)
     for found in by_pid.values():
+        found["names"] = other_names.get(found["name"]["record"], {}) if found["name"] else {}
         found["seals"] = resolve.seals(found["per_100"])
         found["attribution"] = resolve.attribution(found)
     return [by_pid[p] for p in pids if p in by_pid]

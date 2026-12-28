@@ -190,7 +190,9 @@ does not call the per-product endpoints. Customers may store what they fetch.
 1. **Read the current snapshot.** `GET /v1/snapshots` returns one item: the snapshot's day,
    `built_at` and product count. Every build moves `built_at`, so sync when it changes.
 2. **Export it.** `GET /v1/snapshots/{day}/export` returns NDJSON: one product per line, in the
-   same shape as `GET /v1/foods/{id}`, with a licence tag on each field. Only the current
+   same shape as `GET /v1/foods/{id}`, with a licence tag on each field. `names` holds the naming
+   record's names in other languages, one per language with its `origin` (`source` before `mt`)
+   and `licence` — `{}` when the record has none. Only the current
    snapshot's day answers; any other day gets 404. The OFF layer (ODbL) is in the export only
    with `include=off`. Send `Accept-Encoding: gzip` for a gzipped body.
 3. **Skip an unchanged snapshot.** Keep the `ETag`. Send it back in `If-None-Match`, and the API

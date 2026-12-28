@@ -41,6 +41,23 @@ def fixture_days(monkeypatch) -> None:
     build_on(monkeypatch, "2026-10-01")
 
 
+def test_dump_lines_carry_no_names(monkeypatch, dumps, tmp_path):
+    """#241: the export's `names` are not ODbL — the dump does not get them, even a source-stated
+    name of an OFF record, and an agent-written one would put AGPL inside an ODbL file."""
+    from fooddb import ingest, jobs
+    from fooddb.names import load_mt
+
+    ingest.run("t", "r1", [rec(**{**OFF, "names": {"fr": "Hoummous classique"}})])
+    (tmp_path / "es.tsv").write_text("off:04006381333931\tHummus classic\thummus clásico\n",
+                                     encoding="utf-8")
+    assert load_mt(tmp_path) == {"es": 1}
+    build_on(monkeypatch, "2026-10-01")
+    jobs.dump_odbl()
+    lines = dump_lines(dumps / "fooddb-off-odbl-2026-10-01.ndjson.gz")
+    assert lines and all("names" not in line for line in lines)
+    assert set(licences(lines)) == {ODBL}
+
+
 def test_job_dumps_only_the_odbl_part_of_the_current_snapshot(monkeypatch, dumps):
     from fooddb import jobs
 

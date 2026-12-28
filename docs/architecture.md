@@ -880,6 +880,12 @@ Each product has an `attribution` list (`resolve.py:128`). It has one entry for 
 served field whose licence asks for attribution: BLS, CIQUAL, CoFID, Fineli, Frida, Matvaretabellen, MEXT and TFDA. Each entry
 has the source, the licence and the text to show (`resolve.py:107`).
 
+Each product also carries `names` (`resolve.py:164`): the names of the record that gives the main
+name, in the languages `food_name` holds for it, one per language with its `origin` and `licence`
+— `source` before `mt` where a language has both. `names` is `{}` when the record states none.
+`resolve.names` reads them in one query per call, in the caller's transaction, so the export asks
+once per batch.
+
 ### Snapshot
 
 `snapshot.build` rewrites the resolved values of the products that changed since the last build,
@@ -1391,7 +1397,7 @@ dependency (`api.py:31`). See [Authentication](#authentication).
 - `IDS_SQL` selects every product with values in the snapshot, and follows `merged_into` to the
   survivor (`export.py:23`). A server-side cursor fetches the ids in batches of `BATCH` (1000)
   (`export.py:52`). Each batch goes through `resolve.products`, so each line has the shape of
-  `GET /v1/foods/{id}`. The process never holds the full export in memory.
+  `GET /v1/foods/{id}`, including its `names`. The process never holds the full export in memory.
 - The export reads about 7000 products per second, the same at 20,000 and at 100,000 products.
   `scripts/bench_export.py` measures this on a development database that it seeds with synthetic
   products ([#31](https://github.com/eait-fit/fooddb/issues/31)).

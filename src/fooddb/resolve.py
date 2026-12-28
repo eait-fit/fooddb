@@ -161,6 +161,23 @@ def layers_for(include: str | None) -> list[str]:
     return ["core", "off"] if include == "off" else ["core"]
 
 
+def names(food_ids: list[str], conn: Connection) -> dict[str, dict]:
+    """food_id → the record's names in other languages, one per language (`source` before `mt`),
+    each {value, origin, licence}. One query for the whole batch — the export's, not one per
+    product — so it runs in the caller's transaction."""
+    if not food_ids:
+        return {}
+    rows = conn.execute(text("""
+        select food_id, lang, name, origin, licence from food_name where food_id = any(:ids)
+        order by food_id, lang, case origin when 'source' then 0 else 1 end
+    """), {"ids": food_ids}).mappings().all()
+    found: dict[str, dict] = {}
+    for n in rows:
+        found.setdefault(n["food_id"], {}).setdefault(
+            n["lang"], {"value": n["name"], "origin": n["origin"], "licence": n["licence"]})
+    return found
+
+
 def canonical_map(pids: list[int], conn: Connection) -> dict[int, int]:
     """The start -> surviving-id mapping `canonical` builds, in one recursive query — for
     callers that resolve several member sets at once."""
@@ -218,7 +235,9 @@ def products(pids: list[int], include: str | None, conn: Connection | None = Non
                 "value": float(v["value_per_100"]), "unit": v["unit"], "basis": v["basis"],
                 "source": v["source"], "licence": v["licence"], "observed_at": v["observed_at"],
             }
+    other_names = names([p["name"]["record"] for p in by_pid.values() if p["name"]], conn)
     for found in by_pid.values():
+        found["names"] = other_names.get(found["name"]["record"], {}) if found["name"] else {}
         found["seals"] = seals(found["per_100"])
         found["attribution"] = attribution(found)
     return [by_pid[p] for p in pids if p in by_pid]
