@@ -503,7 +503,7 @@ ingredient rows.
   dried dates (`финики свежие`/`dátiles frescos` vs `сушёные`/`secos`), soup
   vs bouillon (`sopa` vs `caldo de pollo`), jam ≠ compote (`яблочный джем` /
   `mermelada de manzana`, never `пюре`/`compota`), scorzonera ≠ salsify
-  (`скорцонера`/`salsifí negro`), sole `lenguado` vs flounder `platija` vs
+  (`скорцонера`/`escorzonera`), sole `lenguado` vs flounder `platija` vs
   plaice `solla`, sapodilla `chicozapote` vs sapote `zapote`, cottage cheese
   `зернёный творог`, gelatin dessert `желе`/`postre de gelatina` vs powder
   `желатин`/`gelatina`, salsa dip `сальса`/`salsa mexicana` vs generic
