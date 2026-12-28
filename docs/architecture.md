@@ -413,14 +413,14 @@ The schemes count added sugars, fats and sodium, and they exempt some foods. foo
 values only. Thus a computed seal is an upper bound on the label.
 
 `resolve.seals` computes the seals from the served `per_100` values on each read
-(`resolve.py:110`). No seal is stored, and a seal never holds a value for review. The values are
+(`resolve.py:134`). No seal is stored, and a seal never holds a value for review. The values are
 liquid when every served value is per 100 ml. A seal whose inputs are missing is left out. The
 licence of `seals` is the most restrictive licence among the values that the rules read:
 `ODbL-1.0` over `CC0-1.0`, and an unknown licence over both.
 
 A new observation of an implicated field gets the status `pending`. All other new observations of
 the record get `accepted` (`ingest.py:155`). The resolver and the match job read only `accepted`
-observations (`resolve.py:58`, `match.py:36`). Thus the last accepted value of a held field stays
+observations (`resolve.py:69`, `match.py:36`). Thus the last accepted value of a held field stays
 in service. The [review loop](#review) moves each pending value out.
 
 ### Review
@@ -771,7 +771,7 @@ the reasoning written down.
   real table entry for the same dish wins over a computed one.
 - The licence tag on a recipe record and its values is the most restrictive among its ingredients'
   licences; `resolve.attribution` serves the union of the ingredient sources' texts
-  (`resolve.py:150`).
+  (`resolve.py:146`).
 
 ### Match records into products
 
@@ -837,11 +837,11 @@ row out of the product that the row's survivor answers as now (`admin.py:134`). 
 
 ### Resolve
 
-The resolver picks one value per product and nutrient (`resolve.py:28`):
+The resolver picks one value per product and nutrient (`resolve.py:32`):
 
 1. Per source record, it takes the newest accepted observation of each nutrient.
 2. It drops the nulls. A withdrawn field thus falls back to the other records of the product.
-3. Across records, `pick_sql` picks the winner (`resolve.py:28`). It compares the candidates in
+3. Across records, `pick_sql` picks the winner (`resolve.py:32`). It compares the candidates in
    this order, and the first difference decides:
    1. **Approved label read.** A candidate with source `label`, status `accepted` and a
       `reviewed_by` (a human accepted it in the review queue) wins over all others. Of several, the
@@ -852,11 +852,11 @@ The resolver picks one value per product and nutrient (`resolve.py:28`):
       value wins over an FDC value from many years earlier.
    3. **Agreement.** The value that the most distinct sources agree with wins. Two values agree
       when they differ by 5 % or less, or by 0.5 or less in the unit of the nutrient
-      (`resolve.py:20`). Two records of one source count as one source. Thus `fdc` and `off`
+      (`resolve.py:28`). Two records of one source count as one source. Thus `fdc` and `off`
       that agree outvote a `label` value that is alone, unless a reviewer approved that value. Only values of one nutrient code are
       compared. A `CHOAVL` value is not a vote for or against a `CHOCDF` value.
    4. **Trust rank.** `brand`, then `label`, then the composition tables, then `off`
-      (`resolve.py:20`). `fdc`, `bls`, `ciqual`, `cofid`, `fineli`, `frida`, `matvaretabellen`, `mext` and `tfda` share one rank. Thus a
+      (`resolve.py:19`). `fdc`, `bls`, `ciqual`, `cofid`, `fineli`, `frida`, `matvaretabellen`, `mext` and `tfda` share one rank. Thus a
       table value wins over a crowd value, and between two tables the newer value wins.
    5. **Newest value**, then the smallest value, so that the result is always the same.
 
@@ -873,12 +873,12 @@ The live read, the snapshot build and the merge-follow of the snapshot read all 
 Thus the rule has one definition. The rule applies to nutrient values only. The name, brand and
 the other record fields come from the most trusted, newest record.
 
-The `include=off` parameter adds the `off` layer to the query (`resolve.py:135`). Without it, OFF
+The `include=off` parameter adds the `off` layer to the query (`resolve.py:160`). Without it, OFF
 values do not take part.
 
-Each product has an `attribution` list (`resolve.py:128`). It has one entry for each source of a
+Each product has an `attribution` list (`resolve.py:146`). It has one entry for each source of a
 served field whose licence asks for attribution: BLS, CIQUAL, CoFID, Fineli, Frida, Matvaretabellen, MEXT and TFDA. Each entry
-has the source, the licence and the text to show (`resolve.py:107`).
+has the source, the licence and the text to show (`resolve.py:124`).
 
 Each product also carries `names` (`resolve.py:164`): the names of the record that gives the main
 name, in the languages `food_name` holds for it, one per language with its `origin` and `licence`
@@ -909,8 +909,8 @@ last build's (`snapshot.py:68`), which is what the API, the export and the fresh
 `snapshot_value` is not day-keyed. Inside one transaction a read never sees a half-built state.
 There is no `final` flag and no date pin.
 
-The API reads values from the current snapshot (`resolve.py:195`). Before the first snapshot
-exists, the API resolves values live (`resolve.py:206`). The snapshot holds only values. Record
+The API reads values from the current snapshot (`resolve.py:216`). Before the first snapshot
+exists, the API resolves values live (`resolve.py:222`). The snapshot holds only values. Record
 lists, names and merges always come from the live tables (`resolve.py:111`). Each of these fields carries the record that it is read from,
 so its licence tag is correct for the record that is served now.
 
@@ -1319,14 +1319,14 @@ sequenceDiagram
 1. It normalises the barcode. An invalid or non-global GTIN gets 422 (`api.py:124`).
 2. It finds the products that have a record with this GTIN in the visible layers (`api.py:127`).
    Without `include=off`, only the `core` layer is visible (`resolve.py:160`).
-3. `resolve.products` follows `merged_into` to the survivor product (`resolve.py:164`). A
+3. `resolve.products` follows `merged_into` to the survivor product (`resolve.py:181`). A
    merged-away id thus answers as its survivor, with the survivor's id.
-4. It reads the day of the one current snapshot (`resolve.py:195`).
+4. It reads the day of the one current snapshot (`resolve.py:214`).
 5. It reads the records of each product from the live `food` table (`resolve.py:111`). The most
    trusted, newest record gives the name, brand, language, serving, category and flags.
    Each barcode is tagged with the most trusted record that has it (`resolve.py:127`).
 6. It reads the values from `snapshot_value` for the scope. The scope is `all`
-   with `include=off`, else `core` (`resolve.py:195`). The values include those of every product
+   with `include=off`, else `core` (`resolve.py:216`). The values include those of every product
    merged into this one after the build (`resolve.py:81`). If no snapshot exists, it resolves live.
 7. No visible product gets 404. Without `include=off`, the message suggests `include=off`
    (`api.py:140`).
@@ -1337,12 +1337,13 @@ The product shape (API version 0.3.0):
 |---|---|
 | `id`, `snapshot` | fooddb's own: the product id, and the day that the values come from |
 | `records` | the ids of the visible source records |
-| `name`, `brand`, `lang`, `serving_text`, `serving_g`, `category`, `flags` | `{value, source, licence, record}`, or `null` when the naming record has no value (`resolve.py:103`) |
+| `name`, `brand`, `lang`, `serving_text`, `serving_g`, `category`, `flags` | `{value, source, licence, record}`, or `null` when the naming record has no value (`resolve.py:127`) |
 | `gtin14` | a list of `{value, source, licence, record}`, one per barcode |
 | `per_100` | per nutrient: `{value, unit, basis, source, licence, observed_at}` |
-| `seals` | `{value, source, licence, record}`: `value` maps each scheme to `{seal: true or false}`, `source` is `fooddb`, `record` is `null`. `null` when no seal has its inputs (`resolve.py:110`) |
+| `seals` | `{value, source, licence, record}`: `value` maps each scheme to `{seal: true or false}`, `source` is `fooddb`, `record` is `null`. `null` when no seal has its inputs (`resolve.py:134`) |
+| `names` | per language: `{value, origin, licence}` — the naming record's names in its other languages, `source` before `mt`; `{}` when the record states none (`resolve.py:164`) |
 
-Every number in the response is a JSON number: `serving_g` and each `value` are read as floats, never as decimal strings. REST, MCP, the NDJSON export and the ODbL dump share this shape.
+Every number in the response is a JSON number: `serving_g` and each `value` are read as floats, never as decimal strings. REST, MCP and the NDJSON export share this shape. The ODbL dump keeps a narrower one: `dump.odbl` leaves out `names`, `seals` and `attribution`, and holds only ODbL-licensed values.
 
 Without `include=off`, only `core` records are read. Thus no field of a core response comes from
 the OFF layer, and no ODbL tag is in it.

@@ -66,6 +66,7 @@ product from `/v1/records/fdc:9?include=off`, shortened:
   },
   "seals": {"value": {"CL": {"calories": false}, "MX": {"calories": false}},
             "source": "fooddb", "licence": "CC0-1.0", "record": null},
+  "names": {"ru": {"value": "Хумус классический", "origin": "mt", "licence": "AGPL-3.0"}},
   "attribution": []
 }
 ```
@@ -85,6 +86,10 @@ bound on the label. Its licence is the most restrictive among the values it read
 
 `attribution` lists the text that each source of a served field asks you to show: BLS, CIQUAL, CoFID,
 Fineli, Frida, Matvaretabellen, MEXT and TFDA. See [data-licence.md](data-licence.md).
+
+`names` holds the naming record's names in its other languages, one per language with its `origin`
+(`source` before `mt` where a language has both) and `licence`. It is `{}` when the record has
+none.
 
 A field is `null` when the record that names the product has no value for it. Without
 `include=off`, the same product has only `fdc:9`, and no field in it comes from Open Food Facts.
