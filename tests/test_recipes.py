@@ -284,6 +284,34 @@ def test_the_eight_dishes_that_waited_for_their_recipe_are_inside_the_bounds(slu
     assert recipes.problems(r, found | {"PROCNT": 1.0, "FAT": 1.0, "CHOAVL": 1.0}) == []
 
 
+# kcal, fat and available carbohydrate per 100 g as the open tables print them.
+MACROS = {
+    "bls:C352000": (351, 0.62, 77.1), "bls:G490100": (97, 0.42, 3), "bls:G520100": (16, 0.2, 1.97),
+    "bls:Q830000": (900, 100, 0), "bls:R143000": (66, 0.88, 5.47), "bls:R211200": (48, 0.75, 6.8),
+    "bls:V414142": (205, 11.39, 0), "ciqual:11017": (0, 0, 0), "ciqual:18066": (0, 0, 0),
+    "ciqual:19860": (103, 8.16, 3.73), "fdc:171304": (97, 5, 3.98),
+    # The bases of the first formulations, so that going back to them fails on the values.
+    "bls:V413132": (128, 3.9, 0), "ciqual:19593": (50.1, 1.68, 4.26),
+}
+
+
+@pytest.mark.parametrize("slug, kcal, fat, carbs", [
+    # Measured rows of chicken with rice (bls:X453023, fdc:167659): 171 and 174 kcal, 5.6 and 5.1 g fat.
+    ("hainanese-chicken-rice", (140, 175), (4.5, 6.5), (15, 21)),
+    # Whey takes the lactose with it: strained yogurts hold 3 to 5 g, where the first formulation kept 8.5 g.
+    ("labneh", (110, 140), (6, 10), (3, 5)),
+])
+def test_two_dishes_agree_with_measured_rows_of_their_kind(slug, kcal, fat, carbs):
+    """#234: both were inside a kcal band drawn around their own wrong value."""
+    from fooddb import recipes
+
+    r = dish(slug)
+    found, _ = recipes.compute(r, {i.record: dict(zip(("ENERC_KCAL", "FAT", "CHOAVL"), MACROS[i.record], strict=True))
+                                   for i in r.ingredients})
+    for nutrient, (low, high) in {"ENERC_KCAL": kcal, "FAT": fat, "CHOAVL": carbs}.items():
+        assert low <= found[nutrient] <= high, nutrient
+
+
 def test_a_sound_dish_has_no_problem_and_each_check_stands_alone():
     import dataclasses
 

@@ -829,12 +829,12 @@ RECIPES: tuple[Recipe, ...] = (
          I("fdc:170106", 10), I("bls:G480100", 60), I("ciqual:11017", 5)),
         cooked_yield=0.6, kcal_band=(160, 260), serving_g=200),
  Recipe("hainanese-chicken-rice", "Hainanese chicken rice", "Хайнаньский рис с курицей",
-        "fooddb editorial: poached chicken over rice cooked in the broth with ginger and garlic — "
-        "the plate",
-        (I("bls:V413132", 150), I("bls:C352000", 120), I("ciqual:18066", 250), I("bls:R211200", 8),
-         I("bls:G490100", 5), I("bls:G520100", 40), I("bls:R143000", 10),
+        "fooddb editorial: poached chicken with its skin over rice fried in chicken fat and cooked in "
+        "the broth with ginger and garlic — the plate",
+        (I("bls:V414142", 150), I("bls:Q830000", 12), I("bls:C352000", 120), I("ciqual:18066", 250),
+         I("bls:R211200", 8), I("bls:G490100", 5), I("bls:G520100", 40), I("bls:R143000", 10),
          I("ciqual:11017", 4)),
-        cooked_yield=0.95, kcal_band=(105, 175), serving_g=350),
+        cooked_yield=0.95, kcal_band=(130, 190), serving_g=350),
  Recipe("adobo", "Chicken adobo", "Курица адобо",
         "fooddb editorial: chicken braised in vinegar, soy, garlic and bay; ~20 % evaporates",
         (I("bls:V414100", 300), I("bls:R121000", 40), I("bls:R143000", 30), I("bls:G490100", 10),
@@ -1047,9 +1047,11 @@ RECIPES: tuple[Recipe, ...] = (
         (I("bls:C214200", 300), I("ciqual:18066", 180), I("bls:R459000", 4), I("ciqual:11017", 5)),
         cooked_yield=0.85, kcal_band=(250, 300), serving_g=100),
  Recipe("labneh", "Labneh", "Лабне",
-        "fooddb editorial: yogurt strained to a soft cheese — about half the weight leaves as whey",
-        (I("ciqual:19593", 1000), I("ciqual:11017", 8)),
-        cooked_yield=0.5, kcal_band=(90, 140), serving_g=100),
+        "fooddb editorial: whole-milk yogurt strained to a soft cheese. The whey takes most of the lactose "
+        "with it, so the dish starts from strained and Greek-style yogurt, half each, pressed by another fifth: "
+        "fat as in whole-milk yogurt drained to ~40 % of its weight, protein a little lower, lactose as in the yogurt",
+        (I("fdc:171304", 500), I("ciqual:19860", 500), I("ciqual:11017", 8)),
+        cooked_yield=0.8, kcal_band=(110, 170), serving_g=100),
  # ── Spanish set ──
  Recipe("patatas-bravas", "Patatas bravas", "Пататас бравас",
         "fooddb editorial: fried potato cubes under the brava sauce — tomato with chili, paprika and "
