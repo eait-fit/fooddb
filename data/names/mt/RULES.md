@@ -514,3 +514,8 @@ ingredient rows.
   boiling bird) is `курица-несушка` in ru (es `gallina` already covers it).
 - `braised without fat` keeps `без масла` on `тушёный` just as `fried without
   fat` keeps it on `жареный`.
+- Where the English name is general, the record's own-language name decides
+  (`food_name`, origin `source`): "Casserole, with beef, tomato, sour cream"
+  is `Biff stroganoff` in Norwegian → `бефстроганов`/`ternera stroganoff`;
+  "Pork sausage, saveloy type" is `Kødpølse … pålæg` in Danish →
+  `колбаса варёная`, not `сосиски`.
