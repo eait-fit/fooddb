@@ -60,10 +60,11 @@ def test_no_empty_or_header_rows() -> None:
             assert row[2].strip(), f"{path.name}:{lineno}: empty translation"
 
 
-# #240: "20 % fidm." translated as a bare "20 %" reads as fat IN THE PRODUCT — on a 20 % quark
-# the real fat is a fifth of that figure (4 g per 100 g). A translation that keeps the
-# percentage keeps the dry-matter words too, in the spelling the BLS rows already use. A row whose translation drops the percentage
-# (frida:1244 names the skimmed milk instead) drops the words with it.
+# #240: "20 % fidm." translated as a bare "20 %" reads as fat IN THE PRODUCT — on a 20 %
+# quark the real fat is a fifth of that figure (4 g per 100 g). A translation that keeps
+# the percentage keeps the dry-matter words too, in the spelling the BLS rows already use.
+# A row whose translation drops the percentage (frida:1244 names the skimmed milk instead)
+# drops the words with it.
 _FIDM = re.compile(r"fidm|in dry matter", re.IGNORECASE)
 _PERCENT = re.compile(r"\d+\s*%")
 _DRY_MATTER_WORDS = {"ru.tsv": "в сухом веществе", "es.tsv": "grasa en seco"}
