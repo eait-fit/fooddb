@@ -3117,7 +3117,7 @@ bls:T107172	Mackerel grilled	caballa a la brasa
 bls:T107182	Mackerel fried without fat (pan)	caballa a la plancha
 bls:T107600	Mackerel smoked	caballa ahumada
 bls:T107702	Mackerel in oil, canned, drained	caballa en aceite en conserva escurrida
-bls:T107902	Mackerel canned, drained	caballa al natural en conserva
+bls:T107902	Mackerel canned, drained	caballa en conserva escurrida
 bls:T113902	Herring fillet rolled, pickled, canned, drained	rollmops en escabeche en conserva escurrido
 bls:T118100	Atlantic horse mackerel raw	jurel crudo
 bls:T118152	Atlantic horse mackerel stewed	jurel estofado
@@ -3655,7 +3655,7 @@ bls:U109100	Beef oxtail, raw	rabo de vacuno crudo
 bls:U109142	Beef oxtail, braised without fat	rabo de vacuno estofado
 bls:U109182	Beef oxtail, fried without fat (pan)	rabo de vacuno a la plancha
 bls:U111700	Beef fillet, raw cured, smoked	solomillo de vacuno curado ahumado
-bls:U121100	Beef chop (loin) raw	chuleta de vacuno cruda
+bls:U121100	Beef chop (loin) raw	chuleta de lomo de vacuno cruda
 bls:U121172	Beef chop (loin) grilled	chuleta de vacuno a la parrilla
 bls:U121182	Beef chop (loin) fried without fat (pan)	chuleta de vacuno a la plancha
 bls:U121200	Beef chop (loin) deep-frozen	chuleta de vacuno congelada
@@ -5914,7 +5914,7 @@ bls:X5A8050	Tofu vegan breaded, fried	tofu vegano empanado frito
 bls:X5A9000	Carrots boiled	zanahorias cocidas
 bls:X5A9010	Kohlrabi boiled, vegetarian filled with cream cheese and peas	colirábano cocido relleno de queso crema y guisantes
 bls:X5A9020	Swede stewed, with bacon	colinabo estofado con beicon
-bls:X5A9030	Fried onions	cebolla frita crujiente
+bls:X5A9030	Fried onions	cebolla frita
 bls:X5A9040	Beetroot stewed	estofado de remolacha
 bls:X5A9050	Celeriac boiled (with lemon juice and salt)	apio nabo cocido
 bls:X5B1000	Vegetable-potato-fish purree, with carrots and salmon (without salt, suitable as baby food)	puré de verduras, patata y pescado con zanahoria y salmón, sin sal, para bebés
@@ -7564,7 +7564,7 @@ ciqual:13007	Black currant, raw	grosella negra
 ciqual:13008	Cherry, flesh and skin, pitted, raw	cereza
 ciqual:13009	Lemon, flesh without skin, without seeds, raw	limón
 ciqual:13010	Quince, raw	membrillo
-ciqual:13011	Date, flesh and skin, pitted, dried	dátiles
+ciqual:13011	Date, flesh and skin, pitted, dried	dátiles secos
 ciqual:13012	Fig, raw	higo
 ciqual:13013	Fig, dried	higo seco
 ciqual:13014	Strawberry, raw	fresa
@@ -8164,7 +8164,7 @@ ciqual:19680	Milk jelly, flavoured, refrigerated	gelatina de leche saborizada
 ciqual:19681	Custard (chocolate, coffee, caramel or vanilla) topped with whipped cream, refrigerated	postre vienés
 ciqual:19682	Yogurt or fermented milk, with fruits or flavoured (average)	yogur con fruta o saborizado
 ciqual:19684	Egg custard, refrigerated	huevos con leche
-ciqual:19685	Panna cotta, with fruit preparation or caramel, refrigerated	panna cotta
+ciqual:19685	Panna cotta, with fruit preparation or caramel, refrigerated	panna cotta con fruta
 ciqual:19686	Dairy specialty or milk-based desert, flavoured, reduced fat, with sugar(s) and sweetener(s), refrigerated	postre lácteo ligero saborizado azucarado
 ciqual:19688	Rum baba, refrigerated	babá al ron
 ciqual:19691	Quark or dairy specialty, with fruits, 0% fat, with sweetener(s), with sugar(s), fortified with vitamin D	queso quark desnatado azucarado con fruta y vitamina D
@@ -8667,7 +8667,7 @@ ciqual:21004	Sheep, foot, raw	patas de carnero crudas
 ciqual:21005	Sheep, head, raw	cabeza de carnero cruda
 ciqual:21006	Mutton, leg, raw	pierna de carnero cruda
 ciqual:21007	Mutton, leg, roasted/baked	pierna de carnero asada
-ciqual:21500	Lamb, cutlet, raw	chuletas de cordero crudas
+ciqual:21500	Lamb, cutlet, raw	chuletas de cordero de palo crudas
 ciqual:21501	Lamb cutlet, grilled/pan-fried	chuletas de cordero a la plancha
 ciqual:21502	Lamb, leg, raw	pierna de cordero cruda
 ciqual:21503	Lamb, leg, roasted/baked	pierna de cordero asada
@@ -9300,7 +9300,7 @@ ciqual:25998	Atlantic herring, smoked	arenque ahumado
 ciqual:25999	Anchovy, fillets, rolled with capers, salted, in oil, semi-preserved, drained	anchoas con alcaparras en aceite
 ciqual:26000	Anchovy, fillets, marinated in oil, semi-preserved, drained	anchoas marinadas en aceite
 ciqual:26001	American bass, raw	róbalo crudo
-ciqual:26002	European plaice, breaded, fried	platija empanada frita
+ciqual:26002	European plaice, breaded, fried	solla empanada frita
 ciqual:26003	European plaice, steamed	platija al vapor
 ciqual:26004	Lump roe, semi-preserved	huevas de lumpo
 ciqual:26005	Caviar, semi-preserved	caviar
@@ -10204,7 +10204,7 @@ ciqual:6207	Beef, rump steak, grilled/pan-fried	cadera de vacuno a la plancha
 ciqual:6208	Beef, bolar-blade, grilled/pan-fried	bolar de vacuno a la plancha
 ciqual:6210	Beef, roast beef, roasted/baked	rosbif
 ciqual:6211	Beef, flank steak, grilled/pan-fried	falda de vacuno a la plancha
-ciqual:6212	Beef, flank steak, raw	falda de vacuno cruda
+ciqual:6212	Beef, flank steak, raw	filete de falda de vacuno crudo
 ciqual:6214	Beef, bolar-blade, roasted/baked	bolar de vacuno al horno
 ciqual:6230	Beef, stewing meat, cooked	carne de vacuno para guisar cocida
 ciqual:6231	Beef, stewing meat, raw	carne de vacuno para guisar cruda
@@ -11267,7 +11267,7 @@ cofid:13-108	Beans, pinto, re-fried beans	alubias pintas refritas
 cofid:13-109	Beans, red kidney, dried, raw	alubias rojas secas crudas
 cofid:13-112	Beans, runner, raw	judías escarlata crudas
 cofid:13-115	Beans, soya, dried, raw	soja seca cruda
-cofid:13-116	Beans, soya, dried, boiled in unsalted water	soja cocida
+cofid:13-116	Beans, soya, dried, boiled in unsalted water	soja seca cocida
 cofid:13-117	Beans, sword, raw	habas sable crudas
 cofid:13-118	Tempeh	tempeh
 cofid:13-122	Peas, mange-tout, raw	tirabeques crudos
@@ -11683,7 +11683,7 @@ cofid:14-079	Damsons, stewed with sugar	endrinos en compota con azúcar
 cofid:14-080	Damsons, stewed with sugar, weighed with stones	endrinos en compota con azúcar y hueso
 cofid:14-081	Damsons, stewed without sugar	endrinos en compota sin azúcar
 cofid:14-082	Damsons, stewed without sugar, weighed with stones	endrinos en compota sin azúcar con hueso
-cofid:14-083	Dates, raw, flesh and skin	dátiles
+cofid:14-083	Dates, raw, flesh and skin	dátiles frescos
 cofid:14-084	Dates, raw, flesh and skin, weighed with stones	dátiles con hueso
 cofid:14-087	Dried mixed fruit	mezcla de frutas secas
 cofid:14-088	Durian, flesh only	durian
@@ -11774,7 +11774,7 @@ cofid:14-250	Redcurrants, stewed with sugar	grosellas rojas en compota con azúc
 cofid:14-251	Redcurrants, stewed without sugar	grosellas rojas en compota sin azúcar
 cofid:14-252	Rhubarb, stems only, raw	ruibarbo crudo
 cofid:14-253	Rhubarb, stems only, stewed with sugar	ruibarbo en compota con azúcar
-cofid:14-256	Sapodilla, flesh only	zapote
+cofid:14-256	Sapodilla, flesh only	chicozapote
 cofid:14-259	Sharon fruit, flesh only	caqui Sharon
 cofid:14-263	Sultanas	pasas sultanas
 cofid:14-264	Tamarillos, flesh and seeds	tamarillo
@@ -12958,7 +12958,7 @@ cofid:18-112	Lamb, breast, raw, lean and fat	cordero pecho crudo con grasa
 cofid:18-113	Lamb, breast, roasted, lean	cordero pecho asado magro
 cofid:18-114	Lamb, breast, roasted, lean and fat	cordero pecho asado con grasa
 cofid:18-115	Lamb, chump chops, raw, lean and fat	cordero chuletas de anca crudas con grasa
-cofid:18-116	Lamb, chump chops, raw, lean and fat, weighed with bone	chuletas de cordero crudas
+cofid:18-116	Lamb, chump chops, raw, lean and fat, weighed with bone	chuletas de cordero de riñonada crudas
 cofid:18-117	Lamb, chump chops, fried, lean	cordero chuletas de anca fritas magras
 cofid:18-118	Lamb, chump chops, fried, lean, weighed with fat and bone	cordero chuletas de anca fritas magras con grasa y hueso
 cofid:18-119	Lamb, chump chops, fried, lean and fat	cordero chuletas de anca fritas con grasa
@@ -22343,7 +22343,7 @@ fdc:2706248	Fish, flounder, NFS	lenguado
 fdc:2706249	Fish, flounder, baked or broiled	lenguado al horno
 fdc:2706250	Fish, flounder, grilled	lenguado a la parrilla
 fdc:2706251	Fish, flounder, baked or broiled, coated	lenguado al horno empanado
-fdc:2706252	Fish, flounder, fried	lenguado frito
+fdc:2706252	Fish, flounder, fried	platija frita
 fdc:2706253	Fish, flounder, steamed	lenguado al vapor
 fdc:2706254	Fish, haddock, NFS	eglefino
 fdc:2706255	Fish, haddock, baked or broiled	eglefino al horno
@@ -23226,7 +23226,7 @@ fdc:2707131	Soup, pork or ham	sopa de cerdo o jamón
 fdc:2707132	Soup, broth	sopa de caldo
 fdc:2707133	Soup, chicken, canned	sopa de pollo en conserva
 fdc:2707134	Soup, chicken	sopa con pollo
-fdc:2707135	Soup, sopa or caldo de pollo	caldo de pollo
+fdc:2707135	Soup, sopa or caldo de pollo	sopa de pollo
 fdc:2707136	Soup, hot and sour	sopa agridulce picante
 fdc:2707137	Soup, cream of chicken	crema de pollo
 fdc:2707138	Soup, Manhattan clam chowder	sopa de almejas Manhattan
@@ -25827,7 +25827,7 @@ fdc:2709732	Tomato and vegetable juice, 100%, low sodium	zumo de tomate y verdur
 fdc:2709733	Ketchup	ketchup
 fdc:2709734	Ketchup, reduced sodium	ketchup bajo en sodio
 fdc:2709735	Tomato chili sauce	salsa de tomate y chile
-fdc:2709736	Salsa, NFS	salsa
+fdc:2709736	Salsa, NFS	salsa mexicana
 fdc:2709737	Salsa, pico de gallo	pico de gallo
 fdc:2709738	Salsa, red	salsa roja
 fdc:2709739	Salsa, red, homemade	salsa roja casera
@@ -26401,7 +26401,7 @@ fdc:2710306	Jam or jelly, fruit juice sweetened	mermelada endulzada con zumo
 fdc:2710307	Guava paste	pasta de guayaba
 fdc:2710308	Sweet potato paste	pasta de boniato
 fdc:2710309	Bean paste, sweetened	pasta dulce de judías
-fdc:2710310	Gelatin dessert	gelatina
+fdc:2710310	Gelatin dessert	postre de gelatina
 fdc:2710311	Gelatin dessert with fruit	gelatina con fruta
 fdc:2710312	Gelatin salad with vegetables	gelatina con verduras
 fdc:2710313	Gelatin dessert, sugar free	gelatina sin azúcar
@@ -28793,7 +28793,7 @@ matvaretabellen:03.250	Moussaka, with minced meat	musaka con carne picada
 matvaretabellen:03.251	Lamb and cabbage stew, fårikål	fårikål
 matvaretabellen:03.252	Wienerschnitzel, raw	escalope vienés empanado crudo
 matvaretabellen:03.254	Lasagne, with minced meat	lasaña con carne picada
-matvaretabellen:03.256	Casserole, with beef, tomato, sour cream	ternera stroganoff
+matvaretabellen:03.256	Casserole, with beef, tomato, sour cream	cazuela de ternera con tomate y nata agria
 matvaretabellen:03.257	Lamb stew, meat and vegetables, in sauce	fricasé de cordero
 matvaretabellen:03.259	Liver, chicken, raw	hígado de pollo crudo
 matvaretabellen:03.260	Reindeer, meat, smoked	carne de reno ahumada
@@ -29844,7 +29844,7 @@ matvaretabellen:06.523	Apricots, dried	orejones
 matvaretabellen:06.524	Avocado, raw	aguacate
 matvaretabellen:06.525	Banana, raw	plátano
 matvaretabellen:06.526	Clementine, raw	clementina
-matvaretabellen:06.527	Dates, dried	dátiles
+matvaretabellen:06.527	Dates, dried	dátiles secos
 matvaretabellen:06.528	Grapes, raw	uvas
 matvaretabellen:06.529	Apple, Norwegian, raw	manzana de Noruega
 matvaretabellen:06.530	Apples, canned	manzanas en conserva
@@ -30046,9 +30046,9 @@ matvaretabellen:06.798	Raspberry jam, frozen	mermelada de frambuesa congelada
 matvaretabellen:06.799	Raspberry jam, with less sugar	mermelada de frambuesa baja en azúcar
 matvaretabellen:06.800	Raspberry jam, without added sugar	mermelada de frambuesa sin azúcar añadido
 matvaretabellen:06.801	Raspberry jam	mermelada de frambuesa
-matvaretabellen:06.802	Apple jam, with less sugar	compota de manzana baja en azúcar
-matvaretabellen:06.803	Apple jam, without added sugar	compota de manzana sin azúcar añadido
-matvaretabellen:06.804	Apple jam	compota de manzana
+matvaretabellen:06.802	Apple jam, with less sugar	mermelada de manzana baja en azúcar
+matvaretabellen:06.803	Apple jam, without added sugar	mermelada de manzana sin azúcar añadido
+matvaretabellen:06.804	Apple jam	mermelada de manzana
 matvaretabellen:06.805	Strawberry jam, frozen	mermelada de fresa congelada
 matvaretabellen:06.806	Strawberry jam, with less sugar	mermelada de fresa baja en azúcar
 matvaretabellen:06.807	Strawberry jam, without added sugar	mermelada de fresa sin azúcar añadido
@@ -30317,7 +30317,7 @@ matvaretabellen:10.138	Miso	miso
 matvaretabellen:10.139	Wonton pastry	masa wonton
 matvaretabellen:10.140	Dessert with cloudberries and whipped cream	postre de mora de los pantanos con nata montada
 matvaretabellen:10.141	Panna cotta	panna cotta
-matvaretabellen:10.142	Rice cream	arroz con leche
+matvaretabellen:10.142	Rice cream	arroz con nata
 matvaretabellen:10.143	Chocolate fondant	coulant de chocolate
 matvaretabellen:10.144	Chocolate mousse	mousse de chocolate
 matvaretabellen:10.145	Dessert with cowberries, sugar and egg white	postre de arándanos rojos con merengue
