@@ -10,6 +10,7 @@ empty test database. Enforces the contract every batch relies on:
   cannot drift apart.
 """
 
+import re
 from pathlib import Path
 
 import pytest
@@ -57,3 +58,23 @@ def test_no_empty_or_header_rows() -> None:
         for lineno, row in enumerate(_rows(path), 1):
             assert row[0].count(":") == 1, f"{path.name}:{lineno}: bad record_id {row[0]!r}"
             assert row[2].strip(), f"{path.name}:{lineno}: empty translation"
+
+
+# #240: "20 % fidm." translated as a bare "20 %" reads as fat IN THE PRODUCT — a quarter of the
+# truth on a 20 % quark. A translation that keeps the percentage keeps the dry-matter words too,
+# in the spelling the BLS rows already use. A row whose translation drops the percentage
+# (frida:1244 names the skimmed milk instead) drops the words with it.
+_FIDM = re.compile(r"fidm|in dry matter", re.IGNORECASE)
+_PERCENT = re.compile(r"\d+\s*%")
+_DRY_MATTER_WORDS = {"ru.tsv": "в сухом веществе", "es.tsv": "grasa en seco"}
+
+
+def test_fat_in_dry_matter_keeps_its_words() -> None:
+    for path in sorted(MT_DIR.glob("*.tsv")):
+        words = _DRY_MATTER_WORDS[path.name]
+        bad = [
+            row[0]
+            for row in _rows(path)
+            if _FIDM.search(row[1]) and _PERCENT.search(row[2]) and words not in row[2]
+        ]
+        assert not bad, f"{path.name}: dry-matter fat translated without the words: {bad[:10]}"

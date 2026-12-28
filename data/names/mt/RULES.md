@@ -13,6 +13,10 @@ name (reader context only; ja/zh for mext/tfda, ru for `recipe:*.ru`), the trans
 - **Any qualifier that moves fat or sugar**: lean/fat, with/without skin, syrup vs juice
   pack, reduced-fat, whole vs skim milk, dry vs cooked for pulses and grains.
 - `cured` is `солёный` / `curado` — never `вяленый` (dried) or `crudo` (raw).
+- **`fidm.`/`fat in dry matter` travels with its percentage**: `30 % fidm.` →
+  `30 % жира в сухом веществе` / `30 % grasa en seco` — a bare `30 %` reads as
+  fat in the product. Only when the percentage itself is dropped do the words
+  go with it.
 - **Brands stay as is** (Latin script: `Nasoya`, `Carrabba's`); a dish gets its common
   local name (`Beef stroganoff` → `бефстроганов`).
 
