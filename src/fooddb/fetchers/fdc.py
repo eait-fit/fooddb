@@ -12,7 +12,9 @@ import httpx
 from fooddb import gtin, ingest
 from fooddb.fetchers import download, json_items
 
-LISTING = "https://fdc.nal.usda.gov/download-datasets.html"
+# #255: `.html` now 301s to `download-datasets`, which 302s onto plain http and 403s —
+# ask the final address directly (2026-12 USDA site change).
+LISTING = "https://fdc.nal.usda.gov/download-datasets/"
 BASE = "https://fdc.nal.usda.gov/fdc-datasets/"
 # dataset → (file name stem, top-level JSON key)
 DATASETS = {
