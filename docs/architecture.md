@@ -936,6 +936,7 @@ result is the same, and the plan does not depend on the table statistics.
 | Snapshot | `build_snapshot` | cron `30 2 * * *`, UTC (`jobs.py:79`) | NORMAL |
 | FDC Foundation, FDC SR Legacy, FDC Branded (when on) | `fetch_fdc` | cron `0 3 * * 1`, UTC (`jobs.py:116`) | BATCH |
 | BLS, CIQUAL, CoFID, Frida, Matvaretabellen, MEXT, TFDA, Fineli (when on) | `fetch_table` | cron `0 3 * * 1`, UTC (`jobs.py:116`) | BATCH |
+| Retry of failed weekly fetches | `retry_failed_weekly` | cron `0 15 * * *`, UTC; queues each weekly fetch that is on and has no successful check since Monday 03:00 | NORMAL |
 | Match | `match_products` | after a fetch that stored data (`jobs.py:64`) | NORMAL |
 | First-boot FDC and national tables | `fetch_fdc`, `fetch_table` | once, when `fetcher_check` has no row for a fetcher that is on (`jobs.py:109`) | NORMAL |
 | First-boot snapshot | `build_snapshot` | once, when no snapshot exists (`jobs.py:86`) | BATCH |
@@ -965,6 +966,7 @@ sequenceDiagram
     W->>Q: upsert bootstrap-ciqual, bootstrap-matvaretabellen
     W->>Q: upsert bootstrap-snapshot, priority BATCH
     W->>Q: schedule fetch_fdc and fetch_table for each source that is on, Monday 03:00 UTC, BATCH
+    W->>Q: schedule retry_failed_weekly, daily 15:00 UTC
     W->>Q: unschedule each source that is off
     Note over W: engine().dispose(), then run_worker(max_runtime=3600)
     W->>C: fork fetch_fdc foundation
@@ -1484,6 +1486,8 @@ flowchart LR
   `fdc-sr_legacy`, `fdc-survey`, `bls`, `ciqual`, `cofid`, `frida`, `matvaretabellen`, `mext` and `tfda` 8 days, and `snapshot` 26 h. `fdc-branded` and
   `fineli` (8 days) count only when they are on (`health.py:35`). One stale entry or one entry with
   no row gives 503.
+- A weekly fetch that failed runs again each day at 15:00 UTC until it works (`jobs.retry_failed_weekly`).
+  Thus a source that is down for a short time does not make `/healthz` red.
 - A fetch that finds nothing new also counts as a successful check (`health.py:40`,
   `jobs.py:27`, `jobs.py:49`, `jobs.py:57`). The full OFF dump has no health entry.
 
