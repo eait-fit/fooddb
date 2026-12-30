@@ -4,7 +4,7 @@ FOODDB__BACKEND__DATABASE_URL at this worktree's __test database; skipped otherw
 import os
 import re
 import sys
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
@@ -1175,8 +1175,6 @@ def test_a_full_build_stays_available_and_runs_when_no_snapshot_exists(monkeypat
 
 
 def test_health_reports_stale_and_fresh_fetchers():
-    from datetime import timedelta
-
     from fooddb import health
 
     now = datetime.now(UTC)
@@ -1294,6 +1292,57 @@ def test_first_boot_serves_off_values_without_a_manual_snapshot(monkeypatch):
     jobs.fetch_off_deltas()  # later deltas wait for the nightly snapshot
     assert q.drain() == ["match_products", "group_products"]
     assert product("off:04006381333931", "off")["per_100"]["ENERC_KCAL"]["value"] == 539
+
+
+def test_a_failed_weekly_fetch_is_tried_again_every_day_until_it_works(monkeypatch):
+    """#257: the next weekly run is seven days off and /healthz allows eight, so one failed run turned it red
+    for most of a week."""
+    from fooddb import health, jobs
+    from fooddb.fetchers import fdc
+
+    q = OneOffQueue()
+    monkeypatch.setattr(jobs, "queue", lambda: q)
+    monday = datetime(2026, 12, 28, 3, tzinfo=UTC)  # the weekly run
+    on = [n for n in jobs.weekly_fetches() if health.enabled(n)]
+    assert set(on) == {n for n in health.watched() if n not in ("off-delta", "recipes", "snapshot")}
+    for name in on:
+        health.checked(name, monday + timedelta(minutes=5))
+    health.checked("fdc-survey", monday - timedelta(days=7) + timedelta(minutes=5))  # this week's run failed
+    health.checked("bls", monday - timedelta(days=7) + timedelta(minutes=5))
+
+    jobs.retry_failed_weekly(monday + timedelta(hours=12))
+    assert q.tasks == {"retry-fdc-survey": (50, jobs.fetch_fdc, {"dataset": "survey"}),
+                       "retry-bls": (50, jobs.fetch_table, {"source": "bls"})}
+
+    # One works, the other fails again: only that one is due the next day, and still before the next weekly run.
+    q.tasks.clear()
+    health.checked("bls", monday + timedelta(hours=12, minutes=5))
+    for later in (timedelta(days=1, hours=12), timedelta(days=7, minutes=-1)):
+        jobs.retry_failed_weekly(monday + later)
+        assert list(q.tasks) == ["retry-fdc-survey"]
+
+    # A source that is off is never fetched, though it has no check at all.
+    assert "fineli" in jobs.weekly_fetches() and not health.enabled("fineli")
+    health.checked("fdc-survey", monday + timedelta(days=2))
+    q.tasks.clear()
+    jobs.retry_failed_weekly(monday + timedelta(days=2, hours=12))
+    assert q.tasks == {}
+    assert set(fdc.DATASETS) <= {n.removeprefix("fdc-") for n in jobs.weekly_fetches()}
+
+
+def test_the_retry_of_weekly_fetches_runs_once_a_day(monkeypatch):
+    from fooddb import jobs
+
+    class Recording(OneOffQueue):
+        crons = {}
+
+        def schedule(self, fn, *, cron=None, **kwargs):
+            self.crons[fn.__name__] = cron
+
+    q = Recording()
+    monkeypatch.setattr(jobs, "queue", lambda: q)
+    jobs.schedule()
+    assert q.crons["retry_failed_weekly"] == "0 15 * * *"
 
 
 def test_a_worker_boot_retries_a_fetch_the_last_worker_died_on():

@@ -14,6 +14,7 @@ from fooddb.fetchers import bls, ciqual, cofid, fdc, fineli, frida, matvaretabel
 
 TABLES = {m.FETCHER: m for m in (bls, ciqual, cofid, fineli, frida, matvaretabellen, mext, tfda)}  # national composition tables
 WEEKLY = "0 3 * * 1"  # Monday 03:00 UTC
+RETRY_CRON = "0 15 * * *"  # twelve hours after WEEKLY, when even FDC Branded has ended, and then every day
 PRUNE_CRON = "15 3 * * *"
 # FDC Branded is about 3 GB of JSON: it may run longer than the worker's default task limit.
 # The OFF photo backfill waits 8 s between products (off.PAUSE_S): about 2 hours for the ~870 that matter on prod.
@@ -164,6 +165,27 @@ def reap_orphans() -> int:
     return len(orphans)
 
 
+def weekly_fetches() -> dict[str, tuple]:
+    """Each weekly fetcher's name in the health report, with its task and arguments; the ones switched off too."""
+    return {f"fdc-{ds}": (fetch_fdc, {"dataset": ds}) for ds in fdc.DATASETS} \
+        | {name: (fetch_table, {"source": name}) for name in TABLES}
+
+
+def retry_failed_weekly(now: datetime | None = None) -> None:
+    """Queue again each weekly fetch without a successful check since the last weekly run (#257). The next
+    run is a week off and /healthz allows 8 days, so one short outage at a source turned it red for days."""
+    ran = (now or datetime.now(UTC)) - timedelta(hours=3)  # WEEKLY's last run, Monday 03:00: the hours go first
+    ran = ran.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=ran.weekday()) + timedelta(hours=3)
+    last = health.report()["fetchers"]
+    for name, (fn, kwargs) in weekly_fetches().items():
+        if not health.enabled(name):
+            continue
+        ok = last[name]["last_ok"]
+        if ok is None or datetime.fromisoformat(ok) < ran:
+            logger.warning(f"{name}: no successful check since {ran:%Y-%m-%d %H:%M} UTC, fetched again")
+            queue().upsert(fn, client_id=f"retry-{name}", max_runtime_seconds=RUNTIME.get(name), **kwargs)
+
+
 def schedule() -> None:
     """Periodic fetches. Idempotent: re-registering updates the schedule."""
     q = queue()
@@ -178,9 +200,8 @@ def schedule() -> None:
     # checked is fetched now, and a first snapshot follows (BATCH priority runs after the fetches).
     # A source switched off (health.OPTIONAL) is neither fetched nor scheduled.
     checked = {name for name, f in health.report()["fetchers"].items() if f["last_ok"]}
-    weekly = [(f"fdc-{ds}", fetch_fdc, {"dataset": ds}) for ds in fdc.DATASETS]
-    weekly += [(name, fetch_table, {"source": name}) for name in TABLES]
-    for name, fn, kwargs in weekly:
+    weekly = weekly_fetches()
+    for name, (fn, kwargs) in weekly.items():
         if health.enabled(name) and name not in checked:
             q.upsert(fn, client_id=f"bootstrap-{name}", max_runtime_seconds=RUNTIME.get(name), **kwargs)
     if "snapshot" not in checked:
@@ -189,7 +210,9 @@ def schedule() -> None:
     # so a fresh install names the records once they exist and a redeploy resyncs the TSVs.
     q.upsert(load_mt_names, client_id="bootstrap-names-mt", priority=Priority.BATCH)
     # FDC and the national tables release a few times a year at most; a weekly check is plenty.
-    for name, fn, kwargs in weekly:
+    # One that failed is tried again every day until it works.
+    q.schedule(retry_failed_weekly, cron=RETRY_CRON)
+    for name, (fn, kwargs) in weekly.items():
         key = next(iter(kwargs.values()))
         if health.enabled(name):
             q.schedule(fn, cron=WEEKLY, priority=Priority.BATCH, key=key, max_runtime_seconds=RUNTIME.get(name), **kwargs)
