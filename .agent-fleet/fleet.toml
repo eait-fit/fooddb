@@ -12,12 +12,14 @@ handoff_min = 5
 
 [profiles.sonnet]
 kind = "claude"
+browser = false   # no browser MCP server at start; `spawn --mcp chrome-devtools` gives it to one agent
 args = ["--model", "sonnet", "--dangerously-skip-permissions"]
 unset_env = ["CLAUDE_CONFIG_DIR"]
 prefix = "s-fooddb-"
 
 [profiles.opus]
 kind = "claude"
+browser = false   # no browser MCP server at start; `spawn --mcp chrome-devtools` gives it to one agent
 args = ["--model", "opus", "--dangerously-skip-permissions"]
 unset_env = ["CLAUDE_CONFIG_DIR"]
 prefix = "o-fooddb-"
